@@ -15,8 +15,6 @@ logger.info("✅ Vehicles API routes loaded (FINAL - Weekly Restored)");
 // Semua endpoint vehicles wajib login
 router.use(requireAuth);
 
-
-
 // ------------------ LOG KENDARAAN (PAGINATION) ------------------
 // PERBAIKAN: sebelumnya LIMIT/OFFSET diterapkan langsung ke baris mentah
 // vehicle_log. Satu kendaraan biasanya punya 2+ baris (event Masuk, event

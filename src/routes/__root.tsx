@@ -359,8 +359,8 @@ function RootShell({ children }: { children: ReactNode }) {
         <style>{`
 body {
   font-family: 'IBM Plex Sans', sans-serif;
-  background-color: #f8fafc;
-  color: #1e293b;
+  --background: #f8fafc;
+  --foreground: #1e293b;
   margin: 0;
   padding: 0;
   transition: background-color 0.3s ease, color 0.3s ease;
@@ -483,7 +483,7 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const location = useLocation();
   const navigate = useNavigate();
-  const { theme, setTheme, resolvedTheme } = useTheme();
+  const { theme, resolvedTheme, setTheme } = useTheme();
 
   const [sseStatus, setSseStatus] = useState<"online" | "offline" | "connecting">("connecting");
   // PERBAIKAN: sebelumnya status login cuma dicek sekali saat root component
