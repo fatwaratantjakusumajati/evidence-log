@@ -79,7 +79,6 @@ function SettingsPage() {
   const [showAddForm, setShowAddForm] = useState(false);
   const [newNama, setNewNama] = useState("");
   const [newNomor, setNewNomor] = useState("");
-  const [newAksesStaging, setNewAksesStaging] = useState(true);
   const [newAksesHarian, setNewAksesHarian] = useState(false);
   const [newAksesMingguan, setNewAksesMingguan] = useState(false);
   const [newAksesChatbot, setNewAksesChatbot] = useState(false);
@@ -365,14 +364,12 @@ function SettingsPage() {
     mutationFn: async ({
       nama,
       nomor,
-      akses_staging,
       akses_laporan_harian,
       akses_laporan_mingguan,
       akses_chatbot,
     }: {
       nama: string;
       nomor: string;
-      akses_staging: boolean;
       akses_laporan_harian: boolean;
       akses_laporan_mingguan: boolean;
       akses_chatbot: boolean;
@@ -384,7 +381,7 @@ function SettingsPage() {
           nama,
           nomor,
           aktif: true,
-          akses_staging,
+          akses_staging: false,
           akses_laporan_harian,
           akses_laporan_mingguan,
           akses_chatbot,
@@ -400,7 +397,6 @@ function SettingsPage() {
       setShowAddForm(false);
       setNewNama("");
       setNewNomor("");
-      setNewAksesStaging(true);
       setNewAksesHarian(false);
       setNewAksesMingguan(false);
       setNewAksesChatbot(false);
@@ -438,7 +434,6 @@ function SettingsPage() {
     mutationAdd.mutate({
       nama: newNama.trim(),
       nomor: newNomor.trim(),
-      akses_staging: newAksesStaging,
       akses_laporan_harian: newAksesHarian,
       akses_laporan_mingguan: newAksesMingguan,
       akses_chatbot: newAksesChatbot,
@@ -544,7 +539,7 @@ function SettingsPage() {
                     Penerima WhatsApp
                   </h2>
                   <p className="text-xs mt-0.5" style={{ color: t.textMuted }}>
-                    Kelola kontak penerima notifikasi
+                    Atur nomor tujuan dan izin laporan atau chatbot per penerima.
                   </p>
                 </div>
               </div>
@@ -617,19 +612,11 @@ function SettingsPage() {
                   </button>
                 </div>
 
-                {/* Hak akses fitur otomatis n8n -- staging alert, laporan harian/mingguan,
-                    dan boleh minta laporan lewat chatbot WA. Ini yang connect langsung ke
-                    query di workflow n8n (filter berdasarkan kolom akses_* di database). */}
-                <div className="flex flex-wrap gap-4 pt-1">
-                  <label className="flex items-center gap-2 text-sm" style={{ color: t.textMain }}>
-                    <input
-                      type="checkbox"
-                      checked={newAksesStaging}
-                      onChange={(e) => setNewAksesStaging(e.target.checked)}
-                      className="h-4 w-4 rounded"
-                    />
-                    Alert Staging
-                  </label>
+                {/* Atur izin laporan dan chatbot untuk nomor yang ditambahkan. */}
+                <div
+                  className="grid gap-3 rounded-lg border p-4 sm:grid-cols-3"
+                  style={{ borderColor: t.border, backgroundColor: t.card }}
+                >
                   <label className="flex items-center gap-2 text-sm" style={{ color: t.textMain }}>
                     <input
                       type="checkbox"
@@ -637,7 +624,7 @@ function SettingsPage() {
                       onChange={(e) => setNewAksesHarian(e.target.checked)}
                       className="h-4 w-4 rounded"
                     />
-                    Laporan Harian
+                    <span>Laporan Harian</span>
                   </label>
                   <label className="flex items-center gap-2 text-sm" style={{ color: t.textMain }}>
                     <input
@@ -646,7 +633,7 @@ function SettingsPage() {
                       onChange={(e) => setNewAksesMingguan(e.target.checked)}
                       className="h-4 w-4 rounded"
                     />
-                    Laporan Mingguan
+                    <span>Laporan Mingguan</span>
                   </label>
                   <label className="flex items-center gap-2 text-sm" style={{ color: t.textMain }}>
                     <input
@@ -655,7 +642,7 @@ function SettingsPage() {
                       onChange={(e) => setNewAksesChatbot(e.target.checked)}
                       className="h-4 w-4 rounded"
                     />
-                    Minta via Chatbot WA
+                    <span>Chatbot WA</span>
                   </label>
                 </div>
               </div>
@@ -690,8 +677,11 @@ function SettingsPage() {
                 style={{ borderColor: t.border }}
               >
                 <Users className="h-10 w-10 mx-auto mb-3" style={{ color: t.textMuted }} />
-                <p className="text-sm" style={{ color: t.textMuted }}>
-                  Belum ada penerima terdaftar
+                <p className="text-sm font-medium" style={{ color: t.textMain }}>
+                  Belum ada penerima WhatsApp
+                </p>
+                <p className="mx-auto mt-1 max-w-sm text-xs" style={{ color: t.textMuted }}>
+                  Tambahkan nomor, lalu pilih laporan dan akses chatbot yang boleh diterima.
                 </p>
               </div>
             )}
@@ -700,10 +690,10 @@ function SettingsPage() {
                 {recipients.map((recipient) => (
                   <div
                     key={recipient.id}
-                    className="flex flex-col gap-3 p-4 rounded-md border"
-                    style={{ borderColor: t.border, backgroundColor: t.bg }}
+                    className="flex flex-col gap-4 overflow-hidden rounded-xl border shadow-sm"
+                    style={{ borderColor: t.border, backgroundColor: t.card }}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between px-4 pt-4">
                       <div className="flex items-center gap-3">
                         <div
                           className="h-8 w-8 rounded-full flex items-center justify-center text-sm font-bold"
@@ -733,10 +723,12 @@ function SettingsPage() {
                         {recipient.aktif ? "Aktif" : "Nonaktif"}
                       </span>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-col gap-2 px-4 sm:flex-row">
                       <input
-                        type="text"
+                        type="tel"
                         value={editValues[recipient.id] ?? recipient.nomor}
+                        aria-label={`Nomor WhatsApp ${recipient.nama}`}
+                        placeholder="6281234567890"
                         onChange={(e) =>
                           setEditValues((prev) => ({ ...prev, [recipient.id]: e.target.value }))
                         }
@@ -778,22 +770,34 @@ function SettingsPage() {
                       </button>
                     </div>
 
-                    {/* Hak akses fitur otomatis n8n -- diklik langsung, tanpa dialog
-                        konfirmasi (beda dari ubah nomor/hapus yang dampaknya lebih besar).
-                        Ini yang dibaca query di workflow n8n untuk filter siapa dapat apa. */}
-                    <div className="flex flex-wrap gap-2 pt-1">
+                    {/* Hak akses ini disimpan langsung saat tombol diubah. */}
+                    <div className="grid border-t sm:grid-cols-3" style={{ borderColor: t.border }}>
                       {(
                         [
-                          { field: "akses_staging", label: "Alert Staging" },
-                          { field: "akses_laporan_harian", label: "Laporan Harian" },
-                          { field: "akses_laporan_mingguan", label: "Laporan Mingguan" },
-                          { field: "akses_chatbot", label: "Chatbot WA" },
+                          {
+                            field: "akses_laporan_harian",
+                            label: "Laporan Harian",
+                            description: "Terima ringkasan operasional harian.",
+                          },
+                          {
+                            field: "akses_laporan_mingguan",
+                            label: "Laporan Mingguan",
+                            description: "Terima rekap operasional mingguan.",
+                          },
+                          {
+                            field: "akses_chatbot",
+                            label: "Chatbot WA",
+                            description: "Izinkan nomor ini memakai chatbot.",
+                          },
                         ] as const
-                      ).map(({ field, label }) => {
+                      ).map(({ field, label, description }) => {
                         const active = Boolean(recipient[field]);
                         return (
                           <button
                             key={field}
+                            type="button"
+                            aria-pressed={active}
+                            disabled={mutationTogglePermission.isPending}
                             onClick={() =>
                               mutationTogglePermission.mutate({
                                 id: recipient.id,
@@ -801,7 +805,7 @@ function SettingsPage() {
                                 value: !active,
                               })
                             }
-                            className="text-[11px] font-medium px-2.5 py-1 rounded-full border transition-colors"
+                            className="flex w-full items-center justify-between gap-3 border-b p-4 text-left transition-colors last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0"
                             style={
                               active
                                 ? {
@@ -816,8 +820,12 @@ function SettingsPage() {
                                   }
                             }
                           >
-                            {active ? "✓ " : ""}
-                            {label}
+                            <span>
+                              <span className="block text-sm font-medium">{label}</span>
+                              <span className="mt-0.5 block text-xs opacity-75">
+                                {description}
+                              </span>
+                            </span>
                           </button>
                         );
                       })}

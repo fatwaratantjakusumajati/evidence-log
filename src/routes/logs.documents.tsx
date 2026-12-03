@@ -43,6 +43,7 @@ type DocumentRow = {
   po_number: string | null;
   pallet_ids: number[];
   pallet_bersama?: number[];
+  tanggal_kedatangan: string | null; // [BARU]
   created_at: string;
 };
 
@@ -76,6 +77,28 @@ function formatDateTime(iso: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+// [BARU] Format YYYY-MM-DD tanpa kena geser timezone
+function formatDateOnly(ymd: string | null) {
+  if (!ymd) return "-";
+  const parts = ymd.split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return ymd;
+  const [y, m, d] = parts;
+  return new Date(y, m - 1, d).toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+// [BARU] Tanggal lokal hari ini format YYYY-MM-DD untuk default input date
+function todayLocalYmd() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 function formatValue(v: unknown) {
@@ -705,6 +728,10 @@ function DocumentsPage() {
                   <th className="text-left font-medium text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 px-4 py-3">
                     ArUco
                   </th>
+                  {/* [BARU] Kolom Tanggal Kedatangan */}
+                  <th className="text-left font-medium text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 px-4 py-3">
+                    Tgl Kedatangan
+                  </th>
                   <th className="text-left font-medium text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 px-4 py-3">
                     Tanggal Masuk
                   </th>
@@ -743,6 +770,10 @@ function DocumentsPage() {
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <ArucoBadge ids={doc.pallet_ids} bersama={doc.pallet_bersama} />
+                    </td>
+                    {/* [BARU] Isi Tanggal Kedatangan */}
+                    <td className="px-4 py-3 whitespace-nowrap font-mono text-xs text-slate-700 dark:text-slate-200">
+                      {formatDateOnly(doc.tanggal_kedatangan)}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap font-mono text-xs text-slate-500 dark:text-slate-400">
                       {formatDateTime(doc.created_at)}
@@ -863,6 +894,10 @@ function DocumentsPage() {
                   </h2>
                   <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1">
                     Diarsipkan {formatDateTime(detail.created_at)}
+                  </p>
+                  {/* [BARU] Tampilkan tanggal kedatangan di detail dokumen */}
+                  <p className="text-xs font-mono text-slate-600 dark:text-slate-300 mt-0.5">
+                    Tanggal kedatangan: {formatDateOnly(detail.tanggal_kedatangan)}
                   </p>
                 </div>
 
@@ -1001,6 +1036,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
   const [uploading, setUploading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [jumlahPallet, setJumlahPallet] = useState("");
+  const [tanggalKedatangan, setTanggalKedatangan] = useState(() => todayLocalYmd()); // [BARU]
   const [gabung, setGabung] = useState<number[]>([]);
   const [bukaGabung, setBukaGabung] = useState(false);
   const { data: palletAktif = [] } = useQuery({
@@ -1049,12 +1085,13 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
   };
 
   const submit = async () => {
-    if (!file || !validPallet) return;
+    if (!file || !validPallet || !tanggalKedatangan) return; // [DIUBAH]
     setUploading(true);
     try {
       const body = new FormData();
       body.append("file", file);
       body.append("jumlah_pallet", String(nPallet));
+      body.append("tanggal_kedatangan", tanggalKedatangan); // [BARU]
       if (gabung.length) body.append("gabung_ke", gabung.join(","));
       const res = await authFetch(`${API_BASE_URL}/api/documents/upload`, {
         method: "POST",
@@ -1097,8 +1134,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
             Invoice, PO, kwitansi, surat jalan, dll. Format JPG/PNG, maksimal 8 MB. Isi jumlah
-            pallet baru untuk menentukan berapa marker yang dibuat, atau gabungkan PO ini ke pallet
-            yang sudah ada.
+            pallet baru untuk menentukan berapa marker yang dibuat, serta tanggal kedatangannya.
           </p>
         </div>
 
@@ -1172,6 +1208,19 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
           )}
         </div>
 
+        {/* [BARU] Input Tanggal Kedatangan */}
+        <div>
+          <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+            Tanggal Kedatangan <span className="text-red-500">*</span>
+          </label>
+          <input
+            type="date"
+            value={tanggalKedatangan}
+            onChange={(e) => setTanggalKedatangan(e.target.value)}
+            className="mt-1 w-full rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm font-mono"
+          />
+        </div>
+
         <div className="rounded-md border border-slate-200 dark:border-[#2e2e25]">
           <button
             type="button"
@@ -1234,7 +1283,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
           </button>
           <button
             onClick={submit}
-            disabled={!file || !validPallet || uploading}
+            disabled={!file || !validPallet || !tanggalKedatangan || uploading}
             className="inline-flex items-center gap-2 rounded-md bg-[#4338ca] px-4 py-2 text-sm font-medium text-white hover:bg-[#3730a3] disabled:opacity-50 transition-colors"
           >
             {uploading ? (
@@ -1264,11 +1313,15 @@ function EditPoModal({
   );
   const [po, setPo] = useState(detail.po_number ?? "");
   const [jumlah, setJumlah] = useState(String(aktif.length));
+  const [tanggal, setTanggal] = useState(detail.tanggal_kedatangan ?? ""); // [BARU]
   const [saving, setSaving] = useState(false);
 
   const n = Number(jumlah);
+  const tanggalDiubah = tanggal !== (detail.tanggal_kedatangan ?? ""); // [BARU]
+  const tanggalValid = !tanggalDiubah || /^\d{4}-\d{2}-\d{2}$/.test(tanggal); // [BARU]
   const valid =
     po.trim() !== "" &&
+    tanggalValid &&
     Number.isInteger(n) &&
     (n === aktif.length || (n >= 1 && n <= ARUCO_POOL_MAX));
   const selisih = n - aktif.length;
@@ -1286,14 +1339,15 @@ function EditPoModal({
     }
     setSaving(true);
     try {
+      // [DIUBAH] susun payload hanya dengan field yang diubah
+      const payload: Record<string, unknown> = { po_number: po.trim() };
+      if (n !== aktif.length) payload.jumlah_pallet = n;
+      if (tanggalDiubah && tanggal) payload.tanggal_kedatangan = tanggal;
+
       const res = await authFetch(`${API_BASE_URL}/api/documents/${detail.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          n === aktif.length
-            ? { po_number: po.trim() }
-            : { po_number: po.trim(), jumlah_pallet: n },
-        ),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => null);
@@ -1346,6 +1400,17 @@ function EditPoModal({
             max={ARUCO_POOL_MAX}
             value={jumlah}
             onChange={(e) => setJumlah(e.target.value)}
+            className="mt-1 w-full rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm font-mono"
+          />
+        </label>
+
+        {/* [BARU] Edit Tanggal Kedatangan */}
+        <label className="block text-sm text-slate-600 dark:text-slate-300">
+          Tanggal kedatangan
+          <input
+            type="date"
+            value={tanggal}
+            onChange={(e) => setTanggal(e.target.value)}
             className="mt-1 w-full rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm font-mono"
           />
         </label>

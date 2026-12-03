@@ -67,6 +67,14 @@ function parseJumlahPallet(v) {
   return Number.isInteger(n) && n >= 1 && n <= maxPalletPerPo() ? n : null;
 }
 
+// [BARU] Validasi format tanggal kedatangan YYYY-MM-DD
+function parseTanggalKedatangan(v) {
+  const s = String(v ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const d = new Date(`${s}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s ? null : s;
+}
+
 // Isi kolom jumlah_pallet dari dashboard/n8n: "N" (N pallet baru) atau "N+12,15" (N pallet baru
 // + gabung ke pallet aktif dengan id 12 dan 15). Format ini dipakai supaya workflow n8n tidak perlu diubah.
 function parsePalletInput(v) {
@@ -158,6 +166,7 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
     const palletIn = parsePalletInput(req.body.jumlah_pallet);
     const jumlah_pallet = palletIn && palletIn.baru > 0 ? palletIn.baru : null; // pallet baru
     const gabung_ke = palletIn && palletIn.gabung.length ? palletIn.gabung : null; // pallet yang digabung
+    const tanggal_kedatangan = parseTanggalKedatangan(req.body.tanggal_kedatangan); // [BARU]
     const full_text =
       req.body.full_text && req.body.full_text.trim()
         ? req.body.full_text
@@ -175,10 +184,11 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
       fs.writeFileSync(file_path, req.file.buffer);
     }
 
+    // [DIUBAH] tambah kolom tanggal_kedatangan ($13)
     const result = await pool.query(
       `INSERT INTO documents
-         (jenis_dokumen, judul, informasi, tabel, ringkasan, catatan, full_text, file_name, file_path, uploaded_by, jumlah_pallet, gabung_ke)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         (jenis_dokumen, judul, informasi, tabel, ringkasan, catatan, full_text, file_name, file_path, uploaded_by, jumlah_pallet, gabung_ke, tanggal_kedatangan)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        RETURNING id, created_at`,
       [
         jenis_dokumen,
@@ -193,6 +203,7 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
         uploaded_by,
         jumlah_pallet,
         gabung_ke,
+        tanggal_kedatangan,
       ],
     );
 
@@ -251,10 +262,14 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
       return res.status(409).json({ error: "Nomor PO sudah ada", duplicate_of: dup.rows[0].id });
     }
 
-    // 2) jumlah pallet baru + pallet yang digabung dibaca dari baris dokumen
-    const doc = await pool.query(`SELECT jumlah_pallet, gabung_ke FROM documents WHERE id = $1`, [
-      documentId,
-    ]);
+    // 2) jumlah pallet baru + pallet yang digabung + tanggal_kedatangan dibaca dari baris dokumen
+    // [DIUBAH] sekalian ambil tanggal_kedatangan sebagai YYYY-MM-DD
+    const doc = await pool.query(
+      `SELECT jumlah_pallet, gabung_ke,
+              TO_CHAR(tanggal_kedatangan, 'YYYY-MM-DD') AS tanggal_kedatangan
+       FROM documents WHERE id = $1`,
+      [documentId],
+    );
     if (!doc.rows.length) return res.status(404).json({ error: "Dokumen tidak ditemukan" });
     const jumlah = doc.rows[0].jumlah_pallet || 0;
     const gabung = doc.rows[0].gabung_ke || [];
@@ -307,7 +322,16 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
         (shared.length ? `, digabung ke pallet ID ${shared.map((p) => p.aruco_id).join(",")}` : ""),
     );
     // pallets = marker BARU (perlu dicetak). shared = pallet lama yang sudah bertempel stiker.
-    res.json({ success: true, id: documentId, po_number: poNumber, pallets, shared });
+    // [DIUBAH] tambahkan tanggal_kedatangan & jumlah_pallet agar n8n bisa langsung kirim ke Google Sheet
+    res.json({
+      success: true,
+      id: documentId,
+      po_number: poNumber,
+      tanggal_kedatangan: doc.rows[0].tanggal_kedatangan || "",
+      jumlah_pallet: pallets.length,
+      pallets,
+      shared,
+    });
   } catch (err) {
     if (err.status === 409) return res.status(409).json({ error: err.message });
     sendServerError(res, err, "POST /api/documents/ingest/aruco");
@@ -331,6 +355,12 @@ router.post("/upload", upload.single("file"), async (req, res) => {
     }
     if (!ALLOWED_UPLOAD_TYPES.includes(req.file.mimetype)) {
       return res.status(400).json({ error: "Format file harus JPG atau PNG." });
+    }
+
+    // [BARU] validasi tanggal kedatangan dari form web
+    const tanggalKedatangan = parseTanggalKedatangan(req.body.tanggal_kedatangan);
+    if (!tanggalKedatangan) {
+      return res.status(400).json({ error: "Tanggal kedatangan wajib diisi (format YYYY-MM-DD)." });
     }
 
     // jumlah pallet BARU (boleh 0 bila hanya menggabung) + id pallet aktif yang digabung
@@ -383,6 +413,7 @@ router.post("/upload", upload.single("file"), async (req, res) => {
       "jumlah_pallet",
       gabung.length ? `${jumlahBaru}+${gabung.join(",")}` : String(jumlahBaru),
     );
+    form.append("tanggal_kedatangan", tanggalKedatangan); // [BARU] teruskan ke n8n
 
     const headers = {};
     if (process.env.N8N_UPLOAD_KEY) headers["x-upload-key"] = process.env.N8N_UPLOAD_KEY;
@@ -447,9 +478,11 @@ router.get("/", async (req, res) => {
 
     const whereClause = conditions.length ? "WHERE " + conditions.join(" AND ") : "";
 
+    // [DIUBAH] tambah tanggal_kedatangan
     const dataQuery = `
       SELECT id, jenis_dokumen, judul, ringkasan, file_name, po_number,
-             jumlah_pallet, duplicate_of, created_at,
+             jumlah_pallet, TO_CHAR(tanggal_kedatangan, 'YYYY-MM-DD') AS tanggal_kedatangan,
+             duplicate_of, created_at,
              COALESCE((SELECT array_agg(p.aruco_id ORDER BY (p.document_id = documents.id) DESC, p.pallet_no)
                          FROM pallet_documents pd JOIN document_pallets p ON p.id = pd.pallet_id
                         WHERE pd.document_id = documents.id AND p.status = 'ACTIVE'), '{}') AS pallet_ids,
@@ -544,17 +577,22 @@ router.post("/pallets/:palletId/sticker-removed", async (req, res) => {
   }
 });
 
-// ------------------ EDIT PO: nomor PO dan/atau jumlah pallet ------------------
+// ------------------ EDIT PO: nomor PO, jumlah pallet, dan/atau tanggal kedatangan ------------------
 router.patch("/:id", express.json(), async (req, res) => {
   try {
     const id = Number(req.params.id);
     const ubahPo = req.body.po_number !== undefined;
     const ubahJumlah = req.body.jumlah_pallet !== undefined;
+    const ubahTanggal = req.body.tanggal_kedatangan !== undefined; // [BARU]
     const poBaru = ubahPo ? String(req.body.po_number).trim() : null;
     const jumlahBaru = ubahJumlah ? parseJumlahPallet(req.body.jumlah_pallet) : null;
+    const tanggalBaru = ubahTanggal ? parseTanggalKedatangan(req.body.tanggal_kedatangan) : null; // [BARU]
     if (ubahPo && !poBaru) return res.status(400).json({ error: "Nomor PO kosong" });
     if (ubahJumlah && !jumlahBaru) {
       return res.status(400).json({ error: `Jumlah pallet harus 1-${maxPalletPerPo()}` });
+    }
+    if (ubahTanggal && !tanggalBaru) {
+      return res.status(400).json({ error: "Tanggal kedatangan tidak valid (format YYYY-MM-DD)" });
     }
 
     const hasil = await withTx(async (client) => {
@@ -619,6 +657,15 @@ router.patch("/:id", express.json(), async (req, res) => {
           id,
         ]);
       }
+
+      // [BARU] simpan perubahan tanggal kedatangan jika diedit
+      if (ubahTanggal) {
+        await client.query(`UPDATE documents SET tanggal_kedatangan = $1 WHERE id = $2`, [
+          tanggalBaru,
+          id,
+        ]);
+      }
+
       return { dilepas };
     });
 
@@ -632,9 +679,11 @@ router.patch("/:id", express.json(), async (req, res) => {
 // ------------------ DETAIL SATU DOKUMEN ------------------
 router.get("/:id", async (req, res) => {
   try {
+    // [DIUBAH] tambah tanggal_kedatangan
     const result = await pool.query(
       `SELECT id, jenis_dokumen, judul, informasi, tabel, ringkasan, catatan, file_name,
-              po_number, jumlah_pallet, duplicate_of, created_at
+              po_number, jumlah_pallet, TO_CHAR(tanggal_kedatangan, 'YYYY-MM-DD') AS tanggal_kedatangan,
+              duplicate_of, created_at
        FROM documents WHERE id = $1`,
       [req.params.id],
     );
