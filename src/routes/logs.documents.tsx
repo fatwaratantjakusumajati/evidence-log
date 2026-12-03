@@ -104,6 +104,14 @@ function formatTanggal(ymd: string | null | undefined) {
   });
 }
 
+/** Tanggal lokal hari ini, format "YYYY-MM-DD" (default input tanggal) */
+function todayLocalYmd() {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
 function formatValue(v: unknown) {
   if (v === null || v === undefined || v === "") return "-";
   if (typeof v === "number") return v.toLocaleString("id-ID");
@@ -813,7 +821,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [ekspedisi, setEkspedisi] = useState("");
-  const [tanggal, setTanggal] = useState("");
+  const [tanggal, setTanggal] = useState(todayLocalYmd);
   const [jumlahPallet, setJumlahPallet] = useState("");
   const [gabung, setGabung] = useState<number[]>([]);
 
@@ -851,7 +859,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
   };
 
   const submit = async () => {
-    if (!file || !validPallet) return;
+    if (!file || !validPallet || !tanggal) return;
     setUploading(true);
     try {
       const body = new FormData();
@@ -859,7 +867,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
       body.append("jumlah_pallet", String(nPallet));
       if (gabung.length) body.append("gabung_ke", gabung.join(","));
       if (ekspedisi.trim()) body.append("ekspedisi", ekspedisi.trim());
-      if (tanggal) body.append("tanggal_kedatangan", tanggal);
+      body.append("tanggal_kedatangan", tanggal);
 
       const res = await authFetch(`${API_BASE_URL}/api/documents/upload`, { method: "POST", body });
       if (!res.ok) throw new Error(await readError(res));
@@ -940,7 +948,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
               className={inputCls}
             />
           </Field>
-          <Field label="Tanggal kedatangan" hint="Perkiraan barang tiba.">
+          <Field label="Tanggal kedatangan" hint="Perkiraan barang tiba." required>
             <input
               type="date"
               value={tanggal}
@@ -998,7 +1006,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
         <Button
           variant="primary"
           onClick={submit}
-          disabled={!file || !validPallet}
+          disabled={!file || !validPallet || !tanggal}
           loading={uploading}
         >
           {!uploading && <Upload className="h-4 w-4" />}

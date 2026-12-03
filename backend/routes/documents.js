@@ -270,9 +270,11 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
     }
 
     // 2) jumlah pallet baru + pallet yang digabung dibaca dari baris dokumen
-    const doc = await pool.query(`SELECT jumlah_pallet, gabung_ke FROM documents WHERE id = $1`, [
-      documentId,
-    ]);
+    const doc = await pool.query(
+      `SELECT jumlah_pallet, gabung_ke, to_char(tanggal_kedatangan, 'YYYY-MM-DD') AS tanggal_kedatangan
+         FROM documents WHERE id = $1`,
+      [documentId],
+    );
     if (!doc.rows.length) return res.status(404).json({ error: "Dokumen tidak ditemukan" });
     const jumlah = doc.rows[0].jumlah_pallet || 0;
     const gabung = doc.rows[0].gabung_ke || [];
@@ -325,7 +327,16 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
         (shared.length ? `, digabung ke pallet ID ${shared.map((p) => p.aruco_id).join(",")}` : ""),
     );
     // pallets = marker BARU (perlu dicetak). shared = pallet lama yang sudah bertempel stiker.
-    res.json({ success: true, id: documentId, po_number: poNumber, pallets, shared });
+    // tanggal_kedatangan & jumlah_pallet dikirim balik supaya n8n bisa langsung menulis ke Google Sheet
+    res.json({
+      success: true,
+      id: documentId,
+      po_number: poNumber,
+      tanggal_kedatangan: doc.rows[0].tanggal_kedatangan || "",
+      jumlah_pallet: pallets.length,
+      pallets,
+      shared,
+    });
   } catch (err) {
     if (err.status === 409) return res.status(409).json({ error: err.message });
     sendServerError(res, err, "POST /api/documents/ingest/aruco");
@@ -392,9 +403,9 @@ router.post("/upload", upload.single("file"), async (req, res) => {
 
     const ekspedisi = cleanEkspedisi(req.body.ekspedisi);
     const tanggalRaw = String(req.body.tanggal_kedatangan ?? "").trim();
-    const tanggal = tanggalRaw === "" ? null : cleanTanggal(tanggalRaw);
-    if (tanggalRaw !== "" && !tanggal) {
-      return res.status(400).json({ error: "Format tanggal kedatangan tidak valid." });
+    const tanggal = cleanTanggal(tanggalRaw);
+    if (!tanggal) {
+      return res.status(400).json({ error: "Tanggal kedatangan wajib diisi (format YYYY-MM-DD)." });
     }
 
     const form = new FormData();
@@ -411,7 +422,7 @@ router.post("/upload", upload.single("file"), async (req, res) => {
 
     // Ekspedisi & tanggal kedatangan tidak ada di dokumen PO, jadi dikirim dari form
     if (ekspedisi) form.append("ekspedisi", ekspedisi);
-    if (tanggal) form.append("tanggal_kedatangan", tanggal);
+    form.append("tanggal_kedatangan", tanggal);
 
     const headers = {};
     if (process.env.N8N_UPLOAD_KEY) headers["x-upload-key"] = process.env.N8N_UPLOAD_KEY;
