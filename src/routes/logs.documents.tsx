@@ -1,26 +1,34 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, useMemo, useRef, useEffect } from "react";
-import { toast } from "sonner";
-import { API_BASE_URL } from "@/lib/api-config";
-import { authFetch, downloadFile } from "@/lib/auth";
 import {
-  Search,
-  Download,
-  X,
-  Loader2,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import { toast } from "sonner";
+import {
   ChevronLeft,
   ChevronRight,
-  Trash2,
+  Download,
   FileSpreadsheet,
-  Tag,
-  Inbox,
-  Upload,
-  RefreshCw,
   ImagePlus,
+  Inbox,
+  Loader2,
   Printer,
   QrCode,
+  RefreshCw,
+  Search,
+  Tag,
+  Trash2,
+  Upload,
+  X,
 } from "lucide-react";
+import { API_BASE_URL } from "@/lib/api-config";
+import { authFetch, downloadFile } from "@/lib/auth";
 import { arucoMatrix, arucoSvg, ARUCO_POOL_MAX } from "@/lib/aruco";
 import {
   Breadcrumb,
@@ -30,6 +38,10 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
+
+// ============================================================================
+// Tipe & helper
+// ============================================================================
 
 type KV = { label: string; nilai: unknown };
 type Tabel = { nama: string | null; kolom: string[]; baris: unknown[][] };
@@ -41,9 +53,10 @@ type DocumentRow = {
   ringkasan: KV[];
   file_name: string | null;
   po_number: string | null;
+  ekspedisi: string | null;
+  tanggal_kedatangan: string | null; // "YYYY-MM-DD"
   pallet_ids: number[];
   pallet_bersama?: number[];
-  tanggal_kedatangan: string | null; // [BARU]
   created_at: string;
 };
 
@@ -68,6 +81,7 @@ type DocumentDetail = DocumentRow & {
 };
 
 const PAGE_SIZE = 20;
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 
 function formatDateTime(iso: string) {
   return new Date(iso).toLocaleString("id-ID", {
@@ -79,26 +93,23 @@ function formatDateTime(iso: string) {
   });
 }
 
-// [BARU] Format YYYY-MM-DD tanpa kena geser timezone
-function formatDateOnly(ymd: string | null) {
-  if (!ymd) return "-";
-  const parts = ymd.split("-").map(Number);
-  if (parts.length !== 3 || parts.some(Number.isNaN)) return ymd;
-  const [y, m, d] = parts;
-  return new Date(y, m - 1, d).toLocaleDateString("id-ID", {
+/** "2026-11-27" -> "27 Nov 2026" (tanpa konversi zona waktu) */
+function formatTanggal(ymd: string | null | undefined) {
+  const m = ymd?.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return "-";
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString("id-ID", {
     day: "numeric",
     month: "short",
     year: "numeric",
   });
 }
 
-// [BARU] Tanggal lokal hari ini format YYYY-MM-DD untuk default input date
+/** Tanggal lokal hari ini, format "YYYY-MM-DD" (default input tanggal) */
 function todayLocalYmd() {
   const d = new Date();
-  const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return `${d.getFullYear()}-${m}-${day}`;
 }
 
 function formatValue(v: unknown) {
@@ -106,6 +117,203 @@ function formatValue(v: unknown) {
   if (typeof v === "number") return v.toLocaleString("id-ID");
   return String(v);
 }
+
+/** Pembuat label "Pallet 1/3" / "Pallet gabungan" untuk daftar id marker. */
+function palletLabeler(ids: number[], bersama: number[] = []) {
+  const tunggal = ids.filter((id) => !bersama.includes(id));
+  return (id: number) =>
+    bersama.includes(id) ? "Pallet gabungan" : `Pallet ${tunggal.indexOf(id) + 1}/${tunggal.length}`;
+}
+
+/** Ambil pesan error dari respons API. */
+async function readError(res: Response, fallback?: string) {
+  const err = await res.json().catch(() => null);
+  return (err?.error as string | undefined) || fallback || `Server merespons status ${res.status}`;
+}
+
+// ============================================================================
+// Komponen UI bersama
+// ============================================================================
+
+const inputCls =
+  "w-full rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#4338ca]/40";
+
+const cardCls =
+  "rounded-xl border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14]";
+
+const borderCls = "border-slate-200 dark:border-[#2e2e25]";
+
+const buttonVariants = {
+  primary:
+    "inline-flex items-center justify-center gap-2 rounded-md bg-[#4338ca] px-4 py-2 text-sm font-medium text-white hover:bg-[#3730a3] disabled:opacity-50 transition-colors",
+  outline:
+    "inline-flex items-center justify-center gap-2 rounded-md border border-slate-200 dark:border-[#2e2e25] px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#22221a] disabled:opacity-50 transition-colors",
+  icon: "inline-flex items-center justify-center rounded-md p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#22221a] disabled:opacity-50 transition-colors",
+  small:
+    "inline-flex items-center justify-center gap-2 rounded-md bg-[#4338ca] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#3730a3] disabled:opacity-50 transition-colors",
+} as const;
+
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: keyof typeof buttonVariants;
+  loading?: boolean;
+};
+
+function Button({
+  variant = "outline",
+  loading,
+  disabled,
+  className = "",
+  children,
+  ...props
+}: ButtonProps) {
+  return (
+    <button
+      type="button"
+      {...props}
+      disabled={disabled || loading}
+      className={`${buttonVariants[variant]} ${className}`}
+    >
+      {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+      {children}
+    </button>
+  );
+}
+
+function Modal({
+  onClose,
+  locked = false,
+  size = "max-w-lg",
+  z = "z-50",
+  children,
+}: {
+  onClose: () => void;
+  locked?: boolean;
+  size?: string;
+  z?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={`fixed inset-0 ${z} flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm`}
+      onClick={() => !locked && onClose()}
+    >
+      <div
+        className={`relative flex max-h-[90vh] w-full ${size} flex-col overflow-hidden rounded-lg bg-white dark:bg-[#1a1a14] shadow-2xl`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={locked}
+          aria-label="Tutup"
+          className="absolute right-3 top-3 z-10 rounded-full p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-[#22221a] disabled:opacity-40"
+        >
+          <X className="h-5 w-5" />
+        </button>
+        <div className="space-y-4 overflow-y-auto p-6">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  hint,
+  required,
+  children,
+}: {
+  label: string;
+  hint?: ReactNode;
+  required?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <label className="block space-y-1">
+      <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+        {label}
+        {required && <span className="text-red-500"> *</span>}
+      </span>
+      {children}
+      {hint && <span className="block text-xs text-slate-500 dark:text-slate-400">{hint}</span>}
+    </label>
+  );
+}
+
+function Collapsible({
+  title,
+  badge,
+  children,
+}: {
+  title: string;
+  badge?: ReactNode;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`rounded-md border ${borderCls}`}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between px-3 py-2 text-left text-sm font-medium text-slate-700 dark:text-slate-200"
+      >
+        <span>
+          {title}
+          {badge && (
+            <span className="ml-2 text-xs font-normal text-[#4338ca] dark:text-[#818cf8]">
+              {badge}
+            </span>
+          )}
+        </span>
+        <span className="text-xs text-slate-500">{open ? "Tutup" : "Pilih"}</span>
+      </button>
+      {open && <div className={`border-t p-2 ${borderCls}`}>{children}</div>}
+    </div>
+  );
+}
+
+function TypeBadge({ children }: { children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 dark:bg-indigo-500/10 text-[#4338ca] dark:text-[#818cf8] px-2.5 py-1 text-xs font-medium">
+      <Tag className="h-3 w-3" /> {children}
+    </span>
+  );
+}
+
+/** Daftar pasangan label : nilai (dipakai untuk informasi & ringkasan dokumen). */
+function KeyValueList({
+  items,
+  strong = false,
+  className = "",
+}: {
+  items: { label: string; value: ReactNode }[];
+  strong?: boolean;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`rounded-lg border divide-y divide-slate-100 dark:divide-[#22221a] ${borderCls} ${className}`}
+    >
+      {items.map((e, i) => (
+        <div key={i} className="flex justify-between gap-4 px-4 py-2 text-sm">
+          <span className="text-slate-500 dark:text-slate-400">{e.label}</span>
+          <span
+            className={`text-right font-mono text-slate-800 dark:text-slate-100 ${
+              strong ? "font-semibold" : "font-medium"
+            }`}
+          >
+            {e.value}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ============================================================================
+// Marker ArUco, cetak, dan gabung pallet
+// ============================================================================
+
+/* ------------------------------ marker & cetak ------------------------------ */
 
 function ArucoMarker({ id, size = 96 }: { id: number; size?: number }) {
   const m = arucoMatrix(id);
@@ -132,8 +340,10 @@ function ArucoMarker({ id, size = 96 }: { id: number; size?: number }) {
 
 type PrintItem = { id: number; label: string };
 
-function printAruco(opts: { items: PrintItem[]; po?: string | null; sizeCm: number }) {
-  const { items, po, sizeCm } = opts;
+const PRINT_SIZE_CM = 20.8;
+
+function printAruco(opts: { items: PrintItem[]; po?: string | null; sizeCm?: number }) {
+  const { items, po, sizeCm = PRINT_SIZE_CM } = opts;
   const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
   const poSize = (cm: number, text: string) => {
     const maxW = Math.min(cm * 1.15, 19);
@@ -147,7 +357,6 @@ function printAruco(opts: { items: PrintItem[]; po?: string | null; sizeCm: numb
         <div class="lbl">${esc(it.label)} · ID ${it.id}</div>
       </div>
     </div>`;
-  const body = items.map(page).join("");
 
   const w = window.open("", "_blank");
   if (!w) {
@@ -165,24 +374,40 @@ function printAruco(opts: { items: PrintItem[]; po?: string | null; sizeCm: numb
   .lbl { margin-top: .2cm; color: #000; font-family: monospace; font-weight: 700; font-size: .7cm }
   .single { width: 210mm; height: 296mm; display: flex; align-items: center; justify-content: center }
   .single:not(:last-child) { break-after: page }
-</style></head><body>${body}
+</style></head><body>${items.map(page).join("")}
 <script>window.onload=function(){setTimeout(function(){window.print()},200)}</script>
 </body></html>`);
   w.document.close();
 }
 
+/** Cetak semua marker milik satu dokumen dari data daftar (pallet_ids + pallet_bersama). */
+function printDocumentMarkers(doc: {
+  po_number: string | null;
+  pallet_ids: number[];
+  pallet_bersama?: number[];
+}) {
+  const label = palletLabeler(doc.pallet_ids, doc.pallet_bersama);
+  printAruco({
+    po: doc.po_number,
+    items: doc.pallet_ids.map((id) => ({ id, label: label(id) })),
+  });
+}
+
+/* ------------------------------ badge di tabel ------------------------------ */
+
+const Dash = () => <span className="text-slate-400">-</span>;
+
 function PoBadge({ po }: { po: string | null }) {
-  if (!po) return <span className="text-slate-400">-</span>;
+  if (!po) return <Dash />;
   return <span className="font-mono text-xs text-slate-800 dark:text-slate-100">{po}</span>;
 }
 
 function ArucoBadge({ ids, bersama }: { ids: number[] | null; bersama?: number[] }) {
-  if (!ids || ids.length === 0) return <span className="text-slate-400">-</span>;
-  const tampil = ids.slice(0, 4).join(", ");
+  if (!ids || ids.length === 0) return <Dash />;
   const nBersama = bersama?.length ?? 0;
   return (
     <span className="font-mono text-xs text-slate-800 dark:text-slate-100">
-      {ids.length} pallet · ID {tampil}
+      {ids.length} pallet · ID {ids.slice(0, 4).join(", ")}
       {ids.length > 4 ? ` +${ids.length - 4}` : ""}
       {nBersama > 0 && (
         <span
@@ -196,6 +421,62 @@ function ArucoBadge({ ids, bersama }: { ids: number[] | null; bersama?: number[]
   );
 }
 
+/* ------------------------------ pilih pallet untuk digabung ------------------------------ */
+
+function usePalletAktif() {
+  return useQuery({
+    queryKey: ["documents_pallets_aktif"],
+    queryFn: async () => {
+      const res = await authFetch(`${API_BASE_URL}/api/documents/pallets/aktif`);
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      return res.json() as Promise<PalletAktif[]>;
+    },
+  });
+}
+
+function PalletChecklist({
+  pallets,
+  selected,
+  onChange,
+  emptyText,
+  loading,
+}: {
+  pallets: PalletAktif[];
+  selected: number[];
+  onChange: (ids: number[]) => void;
+  emptyText: string;
+  loading?: boolean;
+}) {
+  if (loading) return <p className="px-1 py-2 text-xs text-slate-500">Memuat…</p>;
+  if (pallets.length === 0) return <p className="px-1 py-2 text-xs text-slate-500">{emptyText}</p>;
+  return (
+    <div className="max-h-44 space-y-1 overflow-y-auto">
+      {pallets.map((p) => (
+        <label
+          key={p.id}
+          className="flex cursor-pointer items-start gap-2 rounded px-1 py-1 text-xs hover:bg-slate-50 dark:hover:bg-[#22221a]"
+        >
+          <input
+            type="checkbox"
+            checked={selected.includes(p.id)}
+            onChange={(e) =>
+              onChange(e.target.checked ? [...selected, p.id] : selected.filter((x) => x !== p.id))
+            }
+            className="mt-0.5"
+          />
+          <span className="font-mono text-slate-700 dark:text-slate-200">
+            ID {p.aruco_id}
+            <span className="text-slate-500 dark:text-slate-400">
+              {" "}
+              · {p.po_list.length ? p.po_list.join(", ") : "belum ada PO"}
+            </span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function GabungPicker({
   docId,
   pallets,
@@ -205,21 +486,14 @@ function GabungPicker({
   pallets: PalletRow[];
   onChanged: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [pilih, setPilih] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
-  const { data: palletAktif = [], isLoading } = useQuery({
-    queryKey: ["documents_pallets_aktif"],
-    enabled: open,
-    queryFn: async () => {
-      const res = await authFetch(`${API_BASE_URL}/api/documents/pallets/aktif`);
-      if (!res.ok) throw new Error(`status ${res.status}`);
-      return res.json() as Promise<PalletAktif[]>;
-    },
-  });
+  const { data: palletAktif = [], isLoading } = usePalletAktif();
 
-  const sudah = useMemo(() => new Set(pallets.map((p) => p.id)), [pallets]);
-  const tersedia = useMemo(() => palletAktif.filter((p) => !sudah.has(p.id)), [palletAktif, sudah]);
+  const tersedia = useMemo(() => {
+    const sudah = new Set(pallets.map((p) => p.id));
+    return palletAktif.filter((p) => !sudah.has(p.id));
+  }, [palletAktif, pallets]);
 
   const simpan = async () => {
     if (!pilih.length) return;
@@ -230,13 +504,9 @@ function GabungPicker({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pallet_ids: pilih }),
       });
-      if (!res.ok) {
-        const err = await res.json().catch(() => null);
-        throw new Error(err?.error || `Server merespons status ${res.status}`);
-      }
+      if (!res.ok) throw new Error(await readError(res));
       toast.success("PO digabung ke pallet.");
       setPilih([]);
-      setOpen(false);
       onChanged();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Gagal menggabungkan.");
@@ -246,66 +516,26 @@ function GabungPicker({
   };
 
   return (
-    <div className="rounded-md border border-slate-200 dark:border-[#2e2e25]">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-3 py-2 text-left text-sm font-medium text-slate-700 dark:text-slate-200"
-      >
-        <span>Gabung ke pallet yang sudah ada</span>
-        <span className="text-xs text-slate-500">{open ? "Tutup" : "Pilih"}</span>
-      </button>
-      {open && (
-        <div className="space-y-2 border-t border-slate-200 dark:border-[#2e2e25] p-2">
-          <div className="max-h-44 space-y-1 overflow-y-auto">
-            {isLoading ? (
-              <p className="px-1 py-2 text-xs text-slate-500 dark:text-slate-400">Memuat…</p>
-            ) : tersedia.length === 0 ? (
-              <p className="px-1 py-2 text-xs text-slate-500 dark:text-slate-400">
-                Tidak ada pallet aktif lain yang bisa digabung.
-              </p>
-            ) : (
-              tersedia.map((p) => (
-                <label
-                  key={p.id}
-                  className="flex cursor-pointer items-start gap-2 rounded px-1 py-1 text-xs hover:bg-slate-50 dark:hover:bg-[#22221a]"
-                >
-                  <input
-                    type="checkbox"
-                    checked={pilih.includes(p.id)}
-                    onChange={(e) =>
-                      setPilih((g) =>
-                        e.target.checked ? [...g, p.id] : g.filter((x) => x !== p.id),
-                      )
-                    }
-                    className="mt-0.5"
-                  />
-                  <span className="font-mono text-slate-700 dark:text-slate-200">
-                    ID {p.aruco_id}
-                    <span className="text-slate-500 dark:text-slate-400">
-                      {" "}
-                      · {p.po_list.length ? p.po_list.join(", ") : "belum ada PO"}
-                    </span>
-                  </span>
-                </label>
-              ))
-            )}
-          </div>
-          <div className="flex justify-end">
-            <button
-              onClick={simpan}
-              disabled={!pilih.length || saving}
-              className="inline-flex items-center gap-2 rounded-md bg-[#4338ca] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#3730a3] disabled:opacity-50 transition-colors"
-            >
-              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Gabungkan{pilih.length ? ` (${pilih.length})` : ""}
-            </button>
-          </div>
+    <Collapsible title="Gabung ke pallet yang sudah ada">
+      <div className="space-y-2">
+        <PalletChecklist
+          pallets={tersedia}
+          selected={pilih}
+          onChange={setPilih}
+          loading={isLoading}
+          emptyText="Tidak ada pallet aktif lain yang bisa digabung."
+        />
+        <div className="flex justify-end">
+          <Button variant="small" onClick={simpan} disabled={!pilih.length} loading={saving}>
+            Gabungkan{pilih.length ? ` (${pilih.length})` : ""}
+          </Button>
         </div>
-      )}
-    </div>
+      </div>
+    </Collapsible>
   );
 }
+
+/* ------------------------------ kartu marker di detail dokumen ------------------------------ */
 
 function ArucoCard({
   po,
@@ -320,33 +550,23 @@ function ArucoCard({
   bolehGabung: boolean;
   onChanged: () => void;
 }) {
-  const [sizeCm, setSizeCm] = useState(20.8);
   const aktif = pallets.filter((p) => p.status === "ACTIVE");
   const menunggu = pallets.filter((p) => p.status === "RELEASED" && !p.sticker_removed);
   const gabungan = (p: PalletRow) => p.milik_sendiri === false || (p.po_lain?.length ?? 0) > 0;
-  const tunggal = aktif.filter((p) => !gabungan(p));
-  const labelPallet = (p: PalletRow) =>
-    gabungan(p) ? "Pallet gabungan" : `Pallet ${tunggal.indexOf(p) + 1}/${tunggal.length}`;
-  const items: PrintItem[] = aktif.map((p) => ({
-    id: p.aruco_id,
-    label: labelPallet(p),
-  }));
+  const labelOf = palletLabeler(
+    aktif.map((p) => p.aruco_id),
+    aktif.filter(gabungan).map((p) => p.aruco_id),
+  );
+  const items: PrintItem[] = aktif.map((p) => ({ id: p.aruco_id, label: labelOf(p.aruco_id) }));
 
   const lepasGabungan = async (p: PalletRow) => {
-    if (
-      !confirm(
-        `Keluarkan PO ini dari pallet ID ${p.aruco_id}? Pallet tetap ada untuk ${p.po_lain?.join(", ") || "PO lain"}.`,
-      )
-    )
+    const sisa = p.po_lain?.join(", ") || "PO lain";
+    if (!confirm(`Keluarkan PO ini dari pallet ID ${p.aruco_id}? Pallet tetap ada untuk ${sisa}.`))
       return;
     const res = await authFetch(`${API_BASE_URL}/api/documents/${docId}/gabung/${p.id}`, {
       method: "DELETE",
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => null);
-      toast.error(err?.error || "Gagal melepas gabungan.");
-      return;
-    }
+    if (!res.ok) return void toast.error(await readError(res, "Gagal melepas gabungan."));
     toast.success("Gabungan dilepas.");
     onChanged();
   };
@@ -354,69 +574,58 @@ function ArucoCard({
   const stikerDicopot = async (palletId: number) => {
     const res = await authFetch(
       `${API_BASE_URL}/api/documents/pallets/${palletId}/sticker-removed`,
-      {
-        method: "POST",
-      },
+      { method: "POST" },
     );
-    if (!res.ok) {
-      toast.error("Gagal memperbarui status stiker.");
-      return;
-    }
+    if (!res.ok) return void toast.error("Gagal memperbarui status stiker.");
     toast.success("Nomor marker kembali tersedia.");
     onChanged();
   };
 
+  const gabungPicker = bolehGabung && (
+    <GabungPicker docId={docId} pallets={pallets} onChanged={onChanged} />
+  );
+
   if (aktif.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-slate-300 dark:border-[#2e2e25] p-4 text-sm text-slate-500 dark:text-slate-400 space-y-3">
+      <div
+        className={`space-y-3 rounded-lg border border-dashed p-4 text-sm text-slate-500 dark:text-slate-400 ${borderCls}`}
+      >
         <div className="flex items-center gap-2">
           <QrCode className="h-4 w-4" />
           {po
             ? `Nomor PO ${po} terdeteksi, marker ArUco belum dibuat.`
             : "Dokumen ini bukan PO (atau nomor PO tidak terbaca), jadi belum punya marker ArUco."}
         </div>
-        {bolehGabung && <GabungPicker docId={docId} pallets={pallets} onChanged={onChanged} />}
+        {gabungPicker}
       </div>
     );
   }
 
   return (
-    <div className="rounded-lg border border-slate-200 dark:border-[#2e2e25] p-4 space-y-3">
+    <div className={`space-y-3 rounded-lg border p-4 ${borderCls}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Nomor PO · {aktif.length} pallet
           </p>
-          <p className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100 break-all">
+          <p className="break-all font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
             {po || "-"}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <select
-            value={sizeCm}
-            onChange={(e) => setSizeCm(Number(e.target.value))}
-            className="rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-2 py-1.5 text-xs text-slate-700 dark:text-slate-200"
-          >
-            <option value={20.8}>20,8 cm (A4 penuh)</option>
-          </select>
-          <button
-            onClick={() => printAruco({ items, po, sizeCm })}
-            className="inline-flex items-center gap-2 rounded-md bg-[#4338ca] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#3730a3] transition-colors"
-          >
-            <Printer className="h-3.5 w-3.5" /> Cetak semua ({items.length} halaman)
-          </button>
-        </div>
+        <Button variant="small" onClick={() => printAruco({ items, po })}>
+          <Printer className="h-3.5 w-3.5" /> Cetak semua ({items.length} halaman)
+        </Button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {aktif.map((p, i) => (
           <div
             key={p.id}
-            className="rounded-md border border-slate-200 dark:border-[#2e2e25] p-2 flex flex-col items-center gap-1.5"
+            className={`flex flex-col items-center gap-1.5 rounded-md border p-2 ${borderCls}`}
           >
             <ArucoMarker id={p.aruco_id} size={72} />
             <p className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
-              {labelPallet(p)} · ID {p.aruco_id}
+              {items[i].label} · ID {p.aruco_id}
             </p>
             {p.po_lain && p.po_lain.length > 0 && (
               <>
@@ -424,16 +633,18 @@ function ArucoCard({
                   Digabung dengan {p.po_lain.join(", ")}
                 </p>
                 <button
+                  type="button"
                   onClick={() => lepasGabungan(p)}
-                  className="text-[11px] text-red-600 dark:text-red-400 hover:underline"
+                  className="text-[11px] text-red-600 hover:underline dark:text-red-400"
                 >
                   Lepas gabungan
                 </button>
               </>
             )}
             <button
-              onClick={() => printAruco({ items: [items[i]], po, sizeCm })}
-              className="inline-flex items-center gap-1 text-[11px] text-[#4338ca] dark:text-[#818cf8] hover:underline"
+              type="button"
+              onClick={() => printAruco({ items: [items[i]], po })}
+              className="inline-flex items-center gap-1 text-[11px] text-[#4338ca] hover:underline dark:text-[#818cf8]"
             >
               <Printer className="h-3 w-3" /> Cetak
             </button>
@@ -442,7 +653,7 @@ function ArucoCard({
       </div>
 
       {menunggu.length > 0 && (
-        <div className="rounded-md bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 p-3 space-y-2">
+        <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3 dark:border-amber-900/50 dark:bg-amber-950/20">
           <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
             Marker dilepas, stiker belum dikonfirmasi dicopot:
           </p>
@@ -452,8 +663,9 @@ function ArucoCard({
                 Pallet {p.pallet_no} · ID {p.aruco_id}
               </span>
               <button
+                type="button"
                 onClick={() => stikerDicopot(p.id)}
-                className="rounded border border-amber-300 px-2 py-0.5 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30"
+                className="rounded border border-amber-300 px-2 py-0.5 text-amber-800 hover:bg-amber-100 dark:text-amber-300 dark:hover:bg-amber-900/30"
               >
                 Stiker sudah dicopot
               </button>
@@ -462,10 +674,525 @@ function ArucoCard({
         </div>
       )}
 
-      {bolehGabung && <GabungPicker docId={docId} pallets={pallets} onChanged={onChanged} />}
+      {gabungPicker}
     </div>
   );
 }
+
+// ============================================================================
+// Modal Edit PO
+// ============================================================================
+
+function EditPoModal({
+  detail,
+  onClose,
+  onSaved,
+}: {
+  detail: DocumentDetail;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const aktif = (detail.pallets ?? []).filter(
+    (p) => p.status === "ACTIVE" && p.milik_sendiri !== false,
+  );
+  const [po, setPo] = useState(detail.po_number ?? "");
+  const [jumlah, setJumlah] = useState(String(aktif.length));
+  const [ekspedisi, setEkspedisi] = useState(detail.ekspedisi ?? "");
+  const [tanggal, setTanggal] = useState(detail.tanggal_kedatangan ?? "");
+  const [saving, setSaving] = useState(false);
+
+  const n = Number(jumlah);
+  const valid =
+    po.trim() !== "" &&
+    Number.isInteger(n) &&
+    (n === aktif.length || (n >= 1 && n <= ARUCO_POOL_MAX));
+  const selisih = n - aktif.length;
+
+  const save = async () => {
+    if (selisih < 0) {
+      const lepas = aktif
+        .slice(n)
+        .map((p) => `Pallet ${p.pallet_no} (ID ${p.aruco_id})`)
+        .join(", ");
+      if (!confirm(`Marker ini akan dilepas: ${lepas}.\nCopot stikernya dari pallet fisik. Lanjut?`))
+        return;
+    }
+    setSaving(true);
+    try {
+      const res = await authFetch(`${API_BASE_URL}/api/documents/${detail.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          po_number: po.trim(),
+          ekspedisi: ekspedisi.trim(),
+          tanggal_kedatangan: tanggal,
+          ...(selisih !== 0 && { jumlah_pallet: n }),
+        }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      toast.success("Data PO diperbarui.");
+      onSaved();
+      onClose();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal menyimpan.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal onClose={onClose} locked={saving} size="max-w-md" z="z-[60]">
+      <h2 className="font-space text-lg font-bold text-slate-900 dark:text-slate-100">
+        {detail.po_number ? "Edit PO" : "Isi nomor PO"}
+      </h2>
+      {!detail.po_number && (
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Nomor PO tidak terbaca otomatis. Isi nomornya sesuai dokumen. Untuk menggabung ke pallet
+          yang sudah ada, gunakan kartu marker setelah nomor tersimpan.
+        </p>
+      )}
+
+      <Field label="Nomor PO" required>
+        <input value={po} onChange={(e) => setPo(e.target.value)} className={`${inputCls} font-mono`} />
+      </Field>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Ekspedisi">
+          <input
+            value={ekspedisi}
+            maxLength={100}
+            onChange={(e) => setEkspedisi(e.target.value)}
+            placeholder="mis. SINDO"
+            className={inputCls}
+          />
+        </Field>
+        <Field label="Tanggal kedatangan">
+          <input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} className={inputCls} />
+        </Field>
+      </div>
+
+      <Field
+        label="Jumlah pallet"
+        hint={
+          valid && selisih > 0 ? (
+            `Akan dibuat ${selisih} marker baru (cetak dari kartu marker).`
+          ) : valid && selisih < 0 ? (
+            <span className="text-amber-700 dark:text-amber-400">
+              {-selisih} marker akan dilepas. Stikernya harus dicopot dari pallet.
+            </span>
+          ) : undefined
+        }
+      >
+        <input
+          type="number"
+          min={0}
+          max={ARUCO_POOL_MAX}
+          value={jumlah}
+          onChange={(e) => setJumlah(e.target.value)}
+          className={`${inputCls} font-mono`}
+        />
+      </Field>
+
+      <p className="text-xs text-slate-500 dark:text-slate-400">
+        Perubahan di sini tidak otomatis mengubah baris di Google Sheet.
+      </p>
+
+      <div className="flex justify-end gap-2">
+        <Button onClick={onClose} disabled={saving}>
+          Batal
+        </Button>
+        <Button variant="primary" onClick={save} disabled={!valid} loading={saving}>
+          Simpan
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+// ============================================================================
+// Modal Upload Dokumen
+// ============================================================================
+
+function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const [ekspedisi, setEkspedisi] = useState("");
+  const [tanggal, setTanggal] = useState(todayLocalYmd);
+  const [jumlahPallet, setJumlahPallet] = useState("");
+  const [gabung, setGabung] = useState<number[]>([]);
+
+  const { data: palletAktif = [] } = usePalletAktif();
+  const { data: poolInfo } = useQuery({
+    queryKey: ["documents_pool"],
+    queryFn: async () => {
+      const res = await authFetch(`${API_BASE_URL}/api/documents/pool`);
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      return res.json() as Promise<{ total: number; terpakai: number; sisa: number }>;
+    },
+  });
+
+  const nPallet = jumlahPallet.trim() === "" ? 0 : Number(jumlahPallet);
+  const melebihiSisa = !!poolInfo && nPallet > poolInfo.sisa;
+  const validPallet =
+    Number.isInteger(nPallet) &&
+    nPallet >= 0 &&
+    nPallet <= ARUCO_POOL_MAX &&
+    !melebihiSisa &&
+    nPallet + gabung.length >= 1;
+
+  useEffect(() => {
+    return () => {
+      if (preview) URL.revokeObjectURL(preview);
+    };
+  }, [preview]);
+
+  const pick = (f: File | null | undefined) => {
+    if (!f) return;
+    if (!["image/jpeg", "image/png"].includes(f.type)) return void toast.error("Format harus JPG atau PNG.");
+    if (f.size > MAX_UPLOAD_BYTES) return void toast.error("Ukuran file maksimal 8 MB.");
+    setFile(f);
+    setPreview(URL.createObjectURL(f));
+  };
+
+  const submit = async () => {
+    if (!file || !validPallet || !tanggal) return;
+    setUploading(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      body.append("jumlah_pallet", String(nPallet));
+      if (gabung.length) body.append("gabung_ke", gabung.join(","));
+      if (ekspedisi.trim()) body.append("ekspedisi", ekspedisi.trim());
+      body.append("tanggal_kedatangan", tanggal);
+
+      const res = await authFetch(`${API_BASE_URL}/api/documents/upload`, { method: "POST", body });
+      if (!res.ok) throw new Error(await readError(res));
+      toast.success("File diterima. Sedang diproses, daftar akan ter-update otomatis.");
+      onDone();
+      onClose();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal mengirim file.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <Modal onClose={onClose} locked={uploading}>
+      <div>
+        <h2 className="font-space text-lg font-bold text-slate-900 dark:text-slate-100">
+          Upload Dokumen
+        </h2>
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          Invoice, PO, kwitansi, surat jalan, dll. Format JPG/PNG, maksimal 8 MB.
+        </p>
+      </div>
+
+      <div
+        onClick={() => inputRef.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          pick(e.dataTransfer.files?.[0]);
+        }}
+        className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center transition-colors ${
+          dragOver
+            ? "border-[#4338ca] bg-indigo-50 dark:bg-indigo-500/10"
+            : "border-slate-300 hover:bg-slate-50 dark:border-[#2e2e25] dark:hover:bg-[#22221a]/50"
+        }`}
+      >
+        {preview ? (
+          <img src={preview} alt="Preview" className="max-h-56 rounded-md object-contain" />
+        ) : (
+          <>
+            <ImagePlus className="mb-2 h-10 w-10 text-slate-400" strokeWidth={1.5} />
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              Klik atau seret file ke sini
+            </p>
+          </>
+        )}
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+          className="hidden"
+          onChange={(e) => pick(e.target.files?.[0])}
+        />
+      </div>
+      {file && (
+        <p className="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
+          {file.name} · {(file.size / 1024).toFixed(0)} KB
+        </p>
+      )}
+
+      <fieldset className="space-y-3">
+        <legend className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          Info pengiriman
+        </legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Ekspedisi" hint="Tidak tertulis di PO, isi manual.">
+            <input
+              value={ekspedisi}
+              maxLength={100}
+              onChange={(e) => setEkspedisi(e.target.value)}
+              placeholder="mis. SINDO"
+              className={inputCls}
+            />
+          </Field>
+          <Field label="Tanggal kedatangan" hint="Perkiraan barang tiba." required>
+            <input
+              type="date"
+              value={tanggal}
+              onChange={(e) => setTanggal(e.target.value)}
+              className={inputCls}
+            />
+          </Field>
+        </div>
+      </fieldset>
+
+      <fieldset className="space-y-3">
+        <legend className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          Pallet
+        </legend>
+        <Field
+          label="Jumlah pallet baru"
+          required={gabung.length === 0}
+          hint={
+            poolInfo && (
+              <span className={melebihiSisa ? "text-red-600 dark:text-red-400" : undefined}>
+                Sisa slot marker: {poolInfo.sisa} dari {poolInfo.total}
+                {melebihiSisa ? " · jumlah melebihi sisa" : ""}
+              </span>
+            )
+          }
+        >
+          <input
+            type="number"
+            min={0}
+            max={ARUCO_POOL_MAX}
+            value={jumlahPallet}
+            onChange={(e) => setJumlahPallet(e.target.value)}
+            placeholder={gabung.length ? "0 jika hanya digabung" : "mis. 5"}
+            className={`${inputCls} font-mono`}
+          />
+        </Field>
+
+        <Collapsible
+          title="Gabung ke pallet yang sudah ada"
+          badge={gabung.length > 0 ? `${gabung.length} dipilih` : undefined}
+        >
+          <PalletChecklist
+            pallets={palletAktif}
+            selected={gabung}
+            onChange={setGabung}
+            emptyText="Belum ada pallet aktif."
+          />
+        </Collapsible>
+      </fieldset>
+
+      <div className="flex justify-end gap-2">
+        <Button onClick={onClose} disabled={uploading}>
+          Batal
+        </Button>
+        <Button
+          variant="primary"
+          onClick={submit}
+          disabled={!file || !validPallet || !tanggal}
+          loading={uploading}
+        >
+          {!uploading && <Upload className="h-4 w-4" />}
+          {uploading ? "Mengirim..." : "Kirim & Proses"}
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+// ============================================================================
+// Modal Detail Dokumen
+// ============================================================================
+
+function DetailModal({
+  id,
+  onClose,
+  onChanged,
+  onDownload,
+}: {
+  id: number;
+  onClose: () => void;
+  onChanged: () => void;
+  onDownload: (doc: DocumentDetail) => void;
+}) {
+  const [editOpen, setEditOpen] = useState(false);
+
+  const { data: detail, isLoading } = useQuery({
+    queryKey: ["document_detail", id],
+    queryFn: async () => {
+      const res = await authFetch(`${API_BASE_URL}/api/documents/${id}`);
+      if (!res.ok) throw new Error(`Server merespons status ${res.status}`);
+      return res.json() as Promise<DocumentDetail>;
+    },
+  });
+
+  return (
+    <>
+      <Modal onClose={onClose} size="max-w-3xl">
+        {isLoading || !detail ? (
+          <div className="flex items-center justify-center py-24">
+            <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
+          </div>
+        ) : (
+          <DetailBody
+            detail={detail}
+            onChanged={onChanged}
+            onEdit={() => setEditOpen(true)}
+            onDownload={() => onDownload(detail)}
+          />
+        )}
+      </Modal>
+
+      {editOpen && detail && (
+        <EditPoModal detail={detail} onClose={() => setEditOpen(false)} onSaved={onChanged} />
+      )}
+    </>
+  );
+}
+
+function DetailBody({
+  detail,
+  onChanged,
+  onEdit,
+  onDownload,
+}: {
+  detail: DocumentDetail;
+  onChanged: () => void;
+  onEdit: () => void;
+  onDownload: () => void;
+}) {
+  return (
+    <>
+      <div className="pr-8">
+        <div className="mb-2">
+          <TypeBadge>{detail.jenis_dokumen}</TypeBadge>
+        </div>
+        <h2 className="font-space text-xl font-bold text-slate-900 dark:text-slate-100">
+          {detail.judul || detail.jenis_dokumen}
+        </h2>
+        <p className="mt-1 font-mono text-xs text-slate-500 dark:text-slate-400">
+          Diarsipkan {formatDateTime(detail.created_at)}
+        </p>
+      </div>
+
+      <KeyValueList
+        items={[
+          { label: "Ekspedisi", value: formatValue(detail.ekspedisi) },
+          { label: "Tanggal kedatangan", value: formatTanggal(detail.tanggal_kedatangan) },
+        ]}
+      />
+
+      {detail.duplicate_of && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-400">
+          Nomor PO ini sudah ada (dokumen #{detail.duplicate_of}). Marker tidak dibuat untuk dokumen
+          ini.
+        </div>
+      )}
+
+      {(detail.po_number || detail.pallets?.length > 0) && (
+        <ArucoCard
+          po={detail.po_number}
+          docId={detail.id}
+          pallets={detail.pallets ?? []}
+          bolehGabung={!!detail.po_number && !detail.duplicate_of}
+          onChanged={onChanged}
+        />
+      )}
+
+      {detail.informasi?.length > 0 && (
+        <KeyValueList
+          items={detail.informasi.map((e) => ({ label: e.label, value: formatValue(e.nilai) }))}
+        />
+      )}
+
+      {detail.tabel?.map((t, ti) => (
+        <div key={ti} className="space-y-2">
+          {t.nama && (
+            <p className="text-sm font-semibold italic text-[#4338ca] dark:text-[#818cf8]">
+              {t.nama}
+            </p>
+          )}
+          <div className={`overflow-x-auto rounded-lg border ${borderCls}`}>
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-[#305496] text-white">
+                  {t.kolom.map((k, ki) => (
+                    <th key={ki} className="whitespace-nowrap px-3 py-2 text-left font-medium">
+                      {k}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {t.baris.map((row, ri) => (
+                  <tr key={ri} className="border-t border-slate-100 dark:border-[#22221a]">
+                    {row.map((cell, ci) => (
+                      <td
+                        key={ci}
+                        className="whitespace-nowrap px-3 py-2 font-mono text-slate-700 dark:text-slate-200"
+                      >
+                        {formatValue(cell)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+
+      {detail.ringkasan?.length > 0 && (
+        <KeyValueList
+          strong
+          className="ml-auto max-w-xs"
+          items={detail.ringkasan.map((e) => ({ label: e.label, value: formatValue(e.nilai) }))}
+        />
+      )}
+
+      {detail.catatan && (
+        <div className={`rounded-lg border bg-slate-50 p-3 dark:bg-[#13130e] ${borderCls}`}>
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Catatan
+          </p>
+          <p className="whitespace-pre-wrap text-sm text-slate-700 dark:text-slate-200">
+            {detail.catatan}
+          </p>
+        </div>
+      )}
+
+      <div className={`flex justify-end gap-2 border-t pt-4 ${borderCls}`}>
+        {!detail.duplicate_of && (
+          <Button onClick={onEdit}>{detail.po_number ? "Edit PO" : "Isi nomor PO"}</Button>
+        )}
+        <Button variant="primary" onClick={onDownload}>
+          <Download className="h-4 w-4" /> Unduh Excel
+        </Button>
+      </div>
+    </>
+  );
+}
+
+// ============================================================================
+// Halaman Arsip Dokumen
+// ============================================================================
 
 export const Route = createFileRoute("/logs/documents")({
   head: () => ({
@@ -480,7 +1207,20 @@ export const Route = createFileRoute("/logs/documents")({
   component: DocumentsPage,
 });
 
-function BreadcrumbNavInside() {
+const COLUMNS = [
+  "Jenis",
+  "Judul / Ringkasan",
+  "No. PO",
+  "Ekspedisi",
+  "Tgl Kedatangan",
+  "ArUco",
+  "Tanggal Masuk",
+] as const;
+
+const thCls =
+  "px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400";
+
+function BreadcrumbNav() {
   return (
     <Breadcrumb>
       <BreadcrumbList>
@@ -488,7 +1228,7 @@ function BreadcrumbNavInside() {
           <BreadcrumbLink asChild>
             <Link
               to="/dashboard"
-              className="text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors text-sm"
+              className="text-sm text-slate-500 transition-colors hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
             >
               Dashboard
             </Link>
@@ -496,7 +1236,7 @@ function BreadcrumbNavInside() {
         </BreadcrumbItem>
         <BreadcrumbSeparator />
         <BreadcrumbItem>
-          <BreadcrumbPage className="font-space font-semibold text-lg text-slate-800 dark:text-slate-100">
+          <BreadcrumbPage className="font-space text-lg font-semibold text-slate-800 dark:text-slate-100">
             Dokumen
           </BreadcrumbPage>
         </BreadcrumbItem>
@@ -507,8 +1247,8 @@ function BreadcrumbNavInside() {
 
 function DocumentsPage() {
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState("");
   const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
   const [jenis, setJenis] = useState("all");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -516,22 +1256,6 @@ function DocumentsPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
-
-  const refreshDetail = () => {
-    queryClient.invalidateQueries({ queryKey: ["documents"] });
-    queryClient.invalidateQueries({ queryKey: ["document_detail", selectedId] });
-    queryClient.invalidateQueries({ queryKey: ["documents_pool"] });
-    queryClient.invalidateQueries({ queryKey: ["documents_pallets_aktif"] });
-    queryClient.invalidateQueries({ queryKey: ["tracking_pos"] });
-    queryClient.invalidateQueries({ queryKey: ["tracking_summary"] });
-  };
-
-  const handleUploaded = () => {
-    [8000, 16000, 28000, 45000].forEach((ms) =>
-      setTimeout(() => queryClient.invalidateQueries({ queryKey: ["documents"] }), ms),
-    );
-  };
 
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["documents", page, search, jenis, startDate, endDate],
@@ -552,25 +1276,40 @@ function DocumentsPage() {
   const totalPages = data?.totalPages ?? 1;
   const total = data?.total ?? 0;
 
-  const { data: detail, isLoading: isDetailLoading } = useQuery({
-    queryKey: ["document_detail", selectedId],
-    enabled: selectedId !== null,
-    queryFn: async () => {
-      const res = await authFetch(`${API_BASE_URL}/api/documents/${selectedId}`);
-      if (!res.ok) throw new Error(`Server merespons status ${res.status}`);
-      return res.json() as Promise<DocumentDetail>;
-    },
-  });
+  const jenisOptions = useMemo(
+    () => Array.from(new Set(documents.map((d) => d.jenis_dokumen).filter(Boolean))),
+    [documents],
+  );
 
-  const jenisOptions = useMemo(() => {
-    const set = new Set(documents.map((d) => d.jenis_dokumen).filter(Boolean));
-    return Array.from(set);
-  }, [documents]);
+  const refreshAll = () => {
+    for (const key of [
+      "documents",
+      "document_detail",
+      "documents_pool",
+      "documents_pallets_aktif",
+      "tracking_pos",
+      "tracking_summary",
+    ]) {
+      queryClient.invalidateQueries({ queryKey: [key] });
+    }
+  };
 
-  const handleSearchSubmit = (e: { preventDefault: () => void }) => {
+  // OCR berjalan di n8n, jadi daftar di-refresh beberapa kali setelah upload
+  const handleUploaded = () => {
+    [8000, 16000, 28000, 45000].forEach((ms) =>
+      setTimeout(() => queryClient.invalidateQueries({ queryKey: ["documents"] }), ms),
+    );
+  };
+
+  const handleSearch = (e: FormEvent) => {
     e.preventDefault();
     setPage(1);
     setSearch(searchInput.trim());
+  };
+
+  const resetPageAnd = (setter: (v: string) => void) => (v: string) => {
+    setter(v);
+    setPage(1);
   };
 
   const handleDownload = async (doc: {
@@ -610,57 +1349,48 @@ function DocumentsPage() {
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-5 max-w-[1400px] mx-auto">
-      <BreadcrumbNavInside />
+    <div className="mx-auto max-w-[1400px] space-y-5 p-4 md:p-6">
+      <BreadcrumbNav />
 
+      {/* Judul + aksi */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold font-space text-slate-900 dark:text-slate-100">
+          <h1 className="font-space text-2xl font-bold text-slate-900 dark:text-slate-100">
             Arsip Dokumen
           </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
             Hasil OCR invoice, PO, kwitansi, surat jalan, dan dokumen lainnya.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xs font-mono text-slate-500 dark:text-slate-400 mr-1">
+          <span className="mr-1 font-mono text-xs text-slate-500 dark:text-slate-400">
             {total} dokumen
           </span>
-          <button
-            onClick={() => refetch()}
-            disabled={isFetching}
-            title="Muat ulang daftar"
-            className="p-2 rounded-md border border-slate-200 dark:border-[#2e2e25] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#22221a] disabled:opacity-50"
-          >
+          <Button variant="icon" onClick={() => refetch()} disabled={isFetching} title="Muat ulang daftar">
             <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
-          </button>
-          <button
-            onClick={() => setUploadOpen(true)}
-            className="inline-flex items-center gap-2 rounded-md bg-[#4338ca] px-4 py-2 text-sm font-medium text-white hover:bg-[#3730a3] transition-colors"
-          >
+          </Button>
+          <Button variant="primary" onClick={() => setUploadOpen(true)}>
             <Upload className="h-4 w-4" /> Upload Dokumen
-          </button>
+          </Button>
         </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] p-4">
-        <form onSubmit={handleSearchSubmit} className="flex flex-col sm:flex-row gap-3">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-            <input
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Cari isi dokumen... (nomor PO, nomor invoice, nama pihak, item, dll)"
-              className="w-full rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] pl-9 pr-3 py-2 text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#4338ca]/40"
-            />
-          </div>
+      {/* Filter */}
+      <form onSubmit={handleSearch} className={`${cardCls} space-y-3 p-4`}>
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Cari isi dokumen... (nomor PO, nomor invoice, nama pihak, item, dll)"
+            className={`${inputCls} pl-9`}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
           <select
             value={jenis}
-            onChange={(e) => {
-              setJenis(e.target.value);
-              setPage(1);
-            }}
-            className="rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#4338ca]/40"
+            onChange={(e) => resetPageAnd(setJenis)(e.target.value)}
+            className={`${inputCls} w-auto`}
           >
             <option value="all">Semua Jenis</option>
             {jenisOptions.map((j) => (
@@ -669,42 +1399,39 @@ function DocumentsPage() {
               </option>
             ))}
           </select>
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => {
-              setStartDate(e.target.value);
-              setPage(1);
-            }}
-            className="rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm text-slate-700 dark:text-slate-200"
-          />
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => {
-              setEndDate(e.target.value);
-              setPage(1);
-            }}
-            className="rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm text-slate-700 dark:text-slate-200"
-          />
-          <button
-            type="submit"
-            className="inline-flex items-center justify-center gap-2 rounded-md bg-[#4338ca] px-4 py-2 text-sm font-medium text-white hover:bg-[#3730a3] transition-colors"
-          >
+          <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => resetPageAnd(setStartDate)(e.target.value)}
+              aria-label="Dari tanggal"
+              className={`${inputCls} w-auto`}
+            />
+            <span>s/d</span>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => resetPageAnd(setEndDate)(e.target.value)}
+              aria-label="Sampai tanggal"
+              className={`${inputCls} w-auto`}
+            />
+          </div>
+          <Button type="submit" variant="primary" className="ml-auto">
             <Search className="h-4 w-4" /> Cari
-          </button>
-        </form>
-      </div>
+          </Button>
+        </div>
+      </form>
 
-      <div className="rounded-xl border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] overflow-hidden">
+      {/* Tabel */}
+      <div className={`${cardCls} overflow-hidden`}>
         {isLoading ? (
           <div className="flex items-center justify-center py-16">
             <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
           </div>
         ) : documents.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-center">
-            <Inbox className="h-10 w-10 mb-3 text-slate-400" strokeWidth={1.5} />
-            <h4 className="text-base font-semibold font-space text-slate-900 dark:text-slate-100">
+            <Inbox className="mb-3 h-10 w-10 text-slate-400" strokeWidth={1.5} />
+            <h4 className="font-space text-base font-semibold text-slate-900 dark:text-slate-100">
               Belum Ada Dokumen
             </h4>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
@@ -715,121 +1442,25 @@ function DocumentsPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-[#2e2e25] bg-slate-50 dark:bg-[#13130e]">
-                  <th className="text-left font-medium text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 px-4 py-3">
-                    Jenis
-                  </th>
-                  <th className="text-left font-medium text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 px-4 py-3">
-                    Judul / Ringkasan
-                  </th>
-                  <th className="text-left font-medium text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 px-4 py-3">
-                    No. PO
-                  </th>
-                  <th className="text-left font-medium text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 px-4 py-3">
-                    ArUco
-                  </th>
-                  {/* [BARU] Kolom Tanggal Kedatangan */}
-                  <th className="text-left font-medium text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 px-4 py-3">
-                    Tgl Kedatangan
-                  </th>
-                  <th className="text-left font-medium text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 px-4 py-3">
-                    Tanggal Masuk
-                  </th>
-                  <th className="text-right font-medium text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 px-4 py-3">
-                    Aksi
-                  </th>
+                <tr className={`border-b bg-slate-50 dark:bg-[#13130e] ${borderCls}`}>
+                  {COLUMNS.map((c) => (
+                    <th key={c} className={thCls}>
+                      {c}
+                    </th>
+                  ))}
+                  <th className={`${thCls} text-right`}>Aksi</th>
                 </tr>
               </thead>
               <tbody>
                 {documents.map((doc) => (
-                  <tr
+                  <DocumentTableRow
                     key={doc.id}
-                    onClick={() => setSelectedId(doc.id)}
-                    className="border-b border-slate-100 dark:border-[#22221a] last:border-0 hover:bg-slate-50 dark:hover:bg-[#22221a]/50 cursor-pointer transition-colors"
-                  >
-                    <td className="px-4 py-3">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 dark:bg-indigo-500/10 text-[#4338ca] dark:text-[#818cf8] px-2.5 py-1 text-xs font-medium">
-                        <Tag className="h-3 w-3" /> {doc.jenis_dokumen}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 max-w-xs">
-                      <p className="font-medium text-slate-800 dark:text-slate-100 truncate">
-                        {doc.judul || "-"}
-                      </p>
-                      {doc.ringkasan?.length > 0 && (
-                        <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
-                          {doc.ringkasan
-                            .slice(0, 2)
-                            .map((r) => `${r.label}: ${formatValue(r.nilai)}`)
-                            .join(" · ")}
-                        </p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <PoBadge po={doc.po_number} />
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <ArucoBadge ids={doc.pallet_ids} bersama={doc.pallet_bersama} />
-                    </td>
-                    {/* [BARU] Isi Tanggal Kedatangan */}
-                    <td className="px-4 py-3 whitespace-nowrap font-mono text-xs text-slate-700 dark:text-slate-200">
-                      {formatDateOnly(doc.tanggal_kedatangan)}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap font-mono text-xs text-slate-500 dark:text-slate-400">
-                      {formatDateTime(doc.created_at)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div
-                        className="flex items-center justify-end gap-1.5"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {doc.pallet_ids?.length > 0 && (
-                          <button
-                            onClick={() =>
-                              printAruco({
-                                po: doc.po_number,
-                                sizeCm: 20.8,
-                                items: doc.pallet_ids.map((id) => {
-                                  const tunggal = doc.pallet_ids.filter(
-                                    (x) => !doc.pallet_bersama?.includes(x),
-                                  );
-                                  return {
-                                    id,
-                                    label: doc.pallet_bersama?.includes(id)
-                                      ? "Pallet gabungan"
-                                      : `Pallet ${tunggal.indexOf(id) + 1}/${tunggal.length}`,
-                                  };
-                                }),
-                              })
-                            }
-                            title="Cetak semua marker PO ini"
-                            className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#22221a] hover:text-[#4338ca] dark:hover:text-[#818cf8] transition-colors"
-                          >
-                            <Printer className="h-4 w-4" />
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleDownload(doc)}
-                          title="Unduh file Excel"
-                          className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#22221a] hover:text-green-600 dark:hover:text-green-400 transition-colors"
-                        >
-                          <FileSpreadsheet className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(doc.id)}
-                          disabled={deletingId === doc.id}
-                          title="Hapus dokumen"
-                          className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:bg-red-50 dark:hover:bg-red-950/30 hover:text-red-600 dark:hover:text-red-400 transition-colors disabled:opacity-50"
-                        >
-                          {deletingId === doc.id ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-4 w-4" />
-                          )}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
+                    doc={doc}
+                    deleting={deletingId === doc.id}
+                    onOpen={() => setSelectedId(doc.id)}
+                    onDownload={() => handleDownload(doc)}
+                    onDelete={() => handleDelete(doc.id)}
+                  />
                 ))}
               </tbody>
             </table>
@@ -837,25 +1468,29 @@ function DocumentsPage() {
         )}
 
         {totalPages > 1 && (
-          <div className="flex items-center justify-between border-t border-slate-200 dark:border-[#2e2e25] px-4 py-3">
-            <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+          <div className={`flex items-center justify-between border-t px-4 py-3 ${borderCls}`}>
+            <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
               Halaman {page} dari {totalPages}
             </span>
             <div className="flex items-center gap-2">
-              <button
+              <Button
+                variant="outline"
+                className="!p-1.5"
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 disabled={page <= 1 || isFetching}
-                className="p-1.5 rounded-md border border-slate-200 dark:border-[#2e2e25] text-slate-600 dark:text-slate-300 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-[#22221a]"
+                aria-label="Halaman sebelumnya"
               >
                 <ChevronLeft className="h-4 w-4" />
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="outline"
+                className="!p-1.5"
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 disabled={page >= totalPages || isFetching}
-                className="p-1.5 rounded-md border border-slate-200 dark:border-[#2e2e25] text-slate-600 dark:text-slate-300 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-[#22221a]"
+                aria-label="Halaman berikutnya"
               >
                 <ChevronRight className="h-4 w-4" />
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -864,586 +1499,92 @@ function DocumentsPage() {
       {uploadOpen && <UploadModal onClose={() => setUploadOpen(false)} onDone={handleUploaded} />}
 
       {selectedId !== null && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setSelectedId(null)}
-        >
-          <div
-            className="relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white dark:bg-[#1a1a14] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              onClick={() => setSelectedId(null)}
-              className="absolute right-3 top-3 z-10 rounded-full bg-black/50 p-1.5 text-white hover:bg-black/70 transition-colors"
-            >
-              <X className="h-5 w-5" />
-            </button>
-
-            {isDetailLoading || !detail ? (
-              <div className="flex items-center justify-center py-24">
-                <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
-              </div>
-            ) : (
-              <div className="overflow-y-auto p-6 space-y-5">
-                <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 dark:bg-indigo-500/10 text-[#4338ca] dark:text-[#818cf8] px-2.5 py-1 text-xs font-medium mb-2">
-                    <Tag className="h-3 w-3" /> {detail.jenis_dokumen}
-                  </span>
-                  <h2 className="text-xl font-bold font-space text-slate-900 dark:text-slate-100">
-                    {detail.judul || detail.jenis_dokumen}
-                  </h2>
-                  <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1">
-                    Diarsipkan {formatDateTime(detail.created_at)}
-                  </p>
-                  {/* [BARU] Tampilkan tanggal kedatangan di detail dokumen */}
-                  <p className="text-xs font-mono text-slate-600 dark:text-slate-300 mt-0.5">
-                    Tanggal kedatangan: {formatDateOnly(detail.tanggal_kedatangan)}
-                  </p>
-                </div>
-
-                {detail.duplicate_of && (
-                  <div className="rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/20 p-3 text-sm text-red-700 dark:text-red-400">
-                    Nomor PO ini sudah ada (dokumen #{detail.duplicate_of}). Marker tidak dibuat
-                    untuk dokumen ini.
-                  </div>
-                )}
-
-                {(detail.po_number || detail.pallets?.length > 0) && (
-                  <ArucoCard
-                    po={detail.po_number}
-                    docId={detail.id}
-                    pallets={detail.pallets ?? []}
-                    bolehGabung={!!detail.po_number && !detail.duplicate_of}
-                    onChanged={refreshDetail}
-                  />
-                )}
-
-                {detail.informasi?.length > 0 && (
-                  <div className="rounded-lg border border-slate-200 dark:border-[#2e2e25] divide-y divide-slate-100 dark:divide-[#22221a]">
-                    {detail.informasi.map((e, i) => (
-                      <div key={i} className="flex justify-between gap-4 px-4 py-2 text-sm">
-                        <span className="text-slate-500 dark:text-slate-400">{e.label}</span>
-                        <span className="font-medium text-right text-slate-800 dark:text-slate-100 font-mono">
-                          {formatValue(e.nilai)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {detail.tabel?.map((t, ti) => (
-                  <div key={ti} className="space-y-2">
-                    {t.nama && (
-                      <p className="text-sm font-semibold italic text-[#4338ca] dark:text-[#818cf8]">
-                        {t.nama}
-                      </p>
-                    )}
-                    <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-[#2e2e25]">
-                      <table className="w-full text-xs">
-                        <thead>
-                          <tr className="bg-[#305496] text-white">
-                            {t.kolom.map((k, ki) => (
-                              <th
-                                key={ki}
-                                className="px-3 py-2 text-left font-medium whitespace-nowrap"
-                              >
-                                {k}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {t.baris.map((row, ri) => (
-                            <tr
-                              key={ri}
-                              className="border-t border-slate-100 dark:border-[#22221a]"
-                            >
-                              {row.map((cell, ci) => (
-                                <td
-                                  key={ci}
-                                  className="px-3 py-2 font-mono text-slate-700 dark:text-slate-200 whitespace-nowrap"
-                                >
-                                  {formatValue(cell)}
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ))}
-
-                {detail.ringkasan?.length > 0 && (
-                  <div className="ml-auto max-w-xs rounded-lg border border-slate-200 dark:border-[#2e2e25] divide-y divide-slate-100 dark:divide-[#22221a]">
-                    {detail.ringkasan.map((e, i) => (
-                      <div key={i} className="flex justify-between gap-4 px-4 py-2 text-sm">
-                        <span className="text-slate-500 dark:text-slate-400">{e.label}</span>
-                        <span className="font-semibold text-right text-slate-800 dark:text-slate-100 font-mono">
-                          {formatValue(e.nilai)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {detail.catatan && (
-                  <div className="rounded-lg bg-slate-50 dark:bg-[#13130e] border border-slate-200 dark:border-[#2e2e25] p-3">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-                      Catatan
-                    </p>
-                    <p className="text-sm text-slate-700 dark:text-slate-200 whitespace-pre-wrap">
-                      {detail.catatan}
-                    </p>
-                  </div>
-                )}
-
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-[#2e2e25]">
-                  {!detail.duplicate_of && (
-                    <button
-                      onClick={() => setEditOpen(true)}
-                      className="rounded-md border border-slate-200 dark:border-[#2e2e25] px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#22221a]"
-                    >
-                      {detail.po_number ? "Edit PO" : "Isi nomor PO"}
-                    </button>
-                  )}
-                  <button
-                    onClick={() => handleDownload(detail)}
-                    className="inline-flex items-center gap-2 rounded-md bg-[#4338ca] px-4 py-2 text-sm font-medium text-white hover:bg-[#3730a3] transition-colors"
-                  >
-                    <Download className="h-4 w-4" /> Unduh Excel
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {editOpen && detail && (
-        <EditPoModal detail={detail} onClose={() => setEditOpen(false)} onSaved={refreshDetail} />
+        <DetailModal
+          id={selectedId}
+          onClose={() => setSelectedId(null)}
+          onChanged={refreshAll}
+          onDownload={handleDownload}
+        />
       )}
     </div>
   );
 }
 
-const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
-
-function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [dragOver, setDragOver] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [jumlahPallet, setJumlahPallet] = useState("");
-  const [tanggalKedatangan, setTanggalKedatangan] = useState(() => todayLocalYmd()); // [BARU]
-  const [gabung, setGabung] = useState<number[]>([]);
-  const [bukaGabung, setBukaGabung] = useState(false);
-  const { data: palletAktif = [] } = useQuery({
-    queryKey: ["documents_pallets_aktif"],
-    queryFn: async () => {
-      const res = await authFetch(`${API_BASE_URL}/api/documents/pallets/aktif`);
-      if (!res.ok) throw new Error(`status ${res.status}`);
-      return res.json() as Promise<PalletAktif[]>;
-    },
-  });
-  const { data: poolInfo } = useQuery({
-    queryKey: ["documents_pool"],
-    queryFn: async () => {
-      const res = await authFetch(`${API_BASE_URL}/api/documents/pool`);
-      if (!res.ok) throw new Error(`status ${res.status}`);
-      return res.json() as Promise<{ total: number; terpakai: number; sisa: number }>;
-    },
-  });
-
-  const nPallet = jumlahPallet.trim() === "" ? 0 : Number(jumlahPallet);
-  const validPallet =
-    Number.isInteger(nPallet) &&
-    nPallet >= 0 &&
-    nPallet <= ARUCO_POOL_MAX &&
-    (!poolInfo || nPallet <= poolInfo.sisa) &&
-    nPallet + gabung.length >= 1;
-
-  useEffect(() => {
-    return () => {
-      if (preview) URL.revokeObjectURL(preview);
-    };
-  }, [preview]);
-
-  const pick = (f: File | null | undefined) => {
-    if (!f) return;
-    if (!["image/jpeg", "image/png"].includes(f.type)) {
-      toast.error("Format harus JPG atau PNG.");
-      return;
-    }
-    if (f.size > MAX_UPLOAD_BYTES) {
-      toast.error("Ukuran file maksimal 8 MB.");
-      return;
-    }
-    setFile(f);
-    setPreview(URL.createObjectURL(f));
-  };
-
-  const submit = async () => {
-    if (!file || !validPallet || !tanggalKedatangan) return; // [DIUBAH]
-    setUploading(true);
-    try {
-      const body = new FormData();
-      body.append("file", file);
-      body.append("jumlah_pallet", String(nPallet));
-      body.append("tanggal_kedatangan", tanggalKedatangan); // [BARU]
-      if (gabung.length) body.append("gabung_ke", gabung.join(","));
-      const res = await authFetch(`${API_BASE_URL}/api/documents/upload`, {
-        method: "POST",
-        body,
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => null);
-        throw new Error(err?.error || `Server merespons status ${res.status}`);
-      }
-      toast.success("File diterima. Sedang diproses, daftar akan ter-update otomatis.");
-      onDone();
-      onClose();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Gagal mengirim file.");
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-      onClick={() => !uploading && onClose()}
-    >
-      <div
-        className="relative w-full max-w-lg rounded-lg bg-white dark:bg-[#1a1a14] p-6 shadow-2xl space-y-4"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          onClick={onClose}
-          disabled={uploading}
-          className="absolute right-3 top-3 rounded-full p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-[#22221a] disabled:opacity-40"
-        >
-          <X className="h-5 w-5" />
-        </button>
-
-        <div>
-          <h2 className="text-lg font-bold font-space text-slate-900 dark:text-slate-100">
-            Upload Dokumen
-          </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Invoice, PO, kwitansi, surat jalan, dll. Format JPG/PNG, maksimal 8 MB. Isi jumlah
-            pallet baru untuk menentukan berapa marker yang dibuat, serta tanggal kedatangannya.
-          </p>
-        </div>
-
-        <div
-          onClick={() => inputRef.current?.click()}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragOver(true);
-          }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragOver(false);
-            pick(e.dataTransfer.files?.[0]);
-          }}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center transition-colors ${
-            dragOver
-              ? "border-[#4338ca] bg-indigo-50 dark:bg-indigo-500/10"
-              : "border-slate-300 dark:border-[#2e2e25] hover:bg-slate-50 dark:hover:bg-[#22221a]/50"
-          }`}
-        >
-          {preview ? (
-            <img src={preview} alt="Preview" className="max-h-56 rounded-md object-contain" />
-          ) : (
-            <>
-              <ImagePlus className="h-10 w-10 mb-2 text-slate-400" strokeWidth={1.5} />
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                Klik atau seret file ke sini
-              </p>
-            </>
-          )}
-          <input
-            ref={inputRef}
-            type="file"
-            accept=".jpg,.jpeg,.png,image/jpeg,image/png"
-            className="hidden"
-            onChange={(e) => pick(e.target.files?.[0])}
-          />
-        </div>
-
-        {file && (
-          <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
-            {file.name} · {(file.size / 1024).toFixed(0)} KB
-          </p>
-        )}
-
-        <div>
-          <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-            Jumlah pallet baru {gabung.length === 0 && <span className="text-red-500">*</span>}
-          </label>
-          <input
-            type="number"
-            min={0}
-            max={ARUCO_POOL_MAX}
-            value={jumlahPallet}
-            onChange={(e) => setJumlahPallet(e.target.value)}
-            placeholder={gabung.length ? "0 jika hanya digabung" : "mis. 5"}
-            className="mt-1 w-full rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm font-mono"
-          />
-          {poolInfo && (
-            <p
-              className={`mt-1 text-xs ${
-                jumlahPallet && poolInfo && nPallet > poolInfo.sisa
-                  ? "text-red-600 dark:text-red-400"
-                  : "text-slate-500 dark:text-slate-400"
-              }`}
-            >
-              Sisa slot marker: {poolInfo.sisa} dari {poolInfo.total}
-              {jumlahPallet && poolInfo && nPallet > poolInfo.sisa ? " · jumlah melebihi sisa" : ""}
-            </p>
-          )}
-        </div>
-
-        {/* [BARU] Input Tanggal Kedatangan */}
-        <div>
-          <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-            Tanggal Kedatangan <span className="text-red-500">*</span>
-          </label>
-          <input
-            type="date"
-            value={tanggalKedatangan}
-            onChange={(e) => setTanggalKedatangan(e.target.value)}
-            className="mt-1 w-full rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm font-mono"
-          />
-        </div>
-
-        <div className="rounded-md border border-slate-200 dark:border-[#2e2e25]">
-          <button
-            type="button"
-            onClick={() => setBukaGabung((v) => !v)}
-            className="flex w-full items-center justify-between px-3 py-2 text-left text-sm font-medium text-slate-700 dark:text-slate-200"
-          >
-            <span>
-              Gabung ke pallet yang sudah ada
-              {gabung.length > 0 && (
-                <span className="ml-2 text-xs font-normal text-[#4338ca] dark:text-[#818cf8]">
-                  {gabung.length} dipilih
-                </span>
-              )}
-            </span>
-            <span className="text-xs text-slate-500">{bukaGabung ? "Tutup" : "Pilih"}</span>
-          </button>
-          {bukaGabung && (
-            <div className="max-h-44 space-y-1 overflow-y-auto border-t border-slate-200 dark:border-[#2e2e25] p-2">
-              {palletAktif.length === 0 ? (
-                <p className="px-1 py-2 text-xs text-slate-500 dark:text-slate-400">
-                  Belum ada pallet aktif.
-                </p>
-              ) : (
-                palletAktif.map((p) => (
-                  <label
-                    key={p.id}
-                    className="flex cursor-pointer items-start gap-2 rounded px-1 py-1 text-xs hover:bg-slate-50 dark:hover:bg-[#22221a]"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={gabung.includes(p.id)}
-                      onChange={(e) =>
-                        setGabung((g) =>
-                          e.target.checked ? [...g, p.id] : g.filter((x) => x !== p.id),
-                        )
-                      }
-                      className="mt-0.5"
-                    />
-                    <span className="font-mono text-slate-700 dark:text-slate-200">
-                      ID {p.aruco_id}
-                      <span className="text-slate-500 dark:text-slate-400">
-                        {" "}
-                        · {p.po_list.length ? p.po_list.join(", ") : "belum ada PO"}
-                      </span>
-                    </span>
-                  </label>
-                ))
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="flex justify-end gap-2">
-          <button
-            onClick={onClose}
-            disabled={uploading}
-            className="rounded-md border border-slate-200 dark:border-[#2e2e25] px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#22221a] disabled:opacity-50"
-          >
-            Batal
-          </button>
-          <button
-            onClick={submit}
-            disabled={!file || !validPallet || !tanggalKedatangan || uploading}
-            className="inline-flex items-center gap-2 rounded-md bg-[#4338ca] px-4 py-2 text-sm font-medium text-white hover:bg-[#3730a3] disabled:opacity-50 transition-colors"
-          >
-            {uploading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Upload className="h-4 w-4" />
-            )}
-            {uploading ? "Mengirim..." : "Kirim & Proses"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function EditPoModal({
-  detail,
-  onClose,
-  onSaved,
+function DocumentTableRow({
+  doc,
+  deleting,
+  onOpen,
+  onDownload,
+  onDelete,
 }: {
-  detail: DocumentDetail;
-  onClose: () => void;
-  onSaved: () => void;
+  doc: DocumentRow;
+  deleting: boolean;
+  onOpen: () => void;
+  onDownload: () => void;
+  onDelete: () => void;
 }) {
-  const aktif = (detail.pallets ?? []).filter(
-    (p) => p.status === "ACTIVE" && p.milik_sendiri !== false,
-  );
-  const [po, setPo] = useState(detail.po_number ?? "");
-  const [jumlah, setJumlah] = useState(String(aktif.length));
-  const [tanggal, setTanggal] = useState(detail.tanggal_kedatangan ?? ""); // [BARU]
-  const [saving, setSaving] = useState(false);
-
-  const n = Number(jumlah);
-  const tanggalDiubah = tanggal !== (detail.tanggal_kedatangan ?? ""); // [BARU]
-  const tanggalValid = !tanggalDiubah || /^\d{4}-\d{2}-\d{2}$/.test(tanggal); // [BARU]
-  const valid =
-    po.trim() !== "" &&
-    tanggalValid &&
-    Number.isInteger(n) &&
-    (n === aktif.length || (n >= 1 && n <= ARUCO_POOL_MAX));
-  const selisih = n - aktif.length;
-
-  const save = async () => {
-    if (selisih < 0) {
-      const lepas = aktif
-        .slice(n)
-        .map((p) => `Pallet ${p.pallet_no} (ID ${p.aruco_id})`)
-        .join(", ");
-      if (
-        !confirm(`Marker ini akan dilepas: ${lepas}.\nCopot stikernya dari pallet fisik. Lanjut?`)
-      )
-        return;
-    }
-    setSaving(true);
-    try {
-      // [DIUBAH] susun payload hanya dengan field yang diubah
-      const payload: Record<string, unknown> = { po_number: po.trim() };
-      if (n !== aktif.length) payload.jumlah_pallet = n;
-      if (tanggalDiubah && tanggal) payload.tanggal_kedatangan = tanggal;
-
-      const res = await authFetch(`${API_BASE_URL}/api/documents/${detail.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => null);
-        throw new Error(err?.error || `Server merespons status ${res.status}`);
-      }
-      toast.success("PO diperbarui.");
-      onSaved();
-      onClose();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Gagal menyimpan.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
+  const muted = "whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-500 dark:text-slate-400";
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-      onClick={() => !saving && onClose()}
+    <tr
+      onClick={onOpen}
+      className="cursor-pointer border-b border-slate-100 transition-colors last:border-0 hover:bg-slate-50 dark:border-[#22221a] dark:hover:bg-[#22221a]/50"
     >
-      <div
-        className="relative w-full max-w-md rounded-lg bg-white dark:bg-[#1a1a14] p-6 shadow-2xl space-y-4"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="text-lg font-bold font-space text-slate-900 dark:text-slate-100">
-          {detail.po_number ? "Edit PO" : "Isi nomor PO"}
-        </h2>
-        {!detail.po_number && (
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Nomor PO tidak terbaca otomatis. Isi nomornya sesuai dokumen. Jumlah pallet boleh 0 jika
-            tidak perlu marker baru (misalnya hanya ingin digabung ke pallet yang sudah ada, lewat
-            kartu marker setelah nomor tersimpan).
+      <td className="px-4 py-3">
+        <TypeBadge>{doc.jenis_dokumen}</TypeBadge>
+      </td>
+      <td className="max-w-xs px-4 py-3">
+        <p className="truncate font-medium text-slate-800 dark:text-slate-100">{doc.judul || "-"}</p>
+        {doc.ringkasan?.length > 0 && (
+          <p className="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
+            {doc.ringkasan
+              .slice(0, 2)
+              .map((r) => `${r.label}: ${formatValue(r.nilai)}`)
+              .join(" · ")}
           </p>
         )}
-
-        <label className="block text-sm text-slate-600 dark:text-slate-300">
-          Nomor PO
-          <input
-            value={po}
-            onChange={(e) => setPo(e.target.value)}
-            className="mt-1 w-full rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm font-mono"
-          />
-        </label>
-
-        <label className="block text-sm text-slate-600 dark:text-slate-300">
-          Jumlah pallet
-          <input
-            type="number"
-            min={0}
-            max={ARUCO_POOL_MAX}
-            value={jumlah}
-            onChange={(e) => setJumlah(e.target.value)}
-            className="mt-1 w-full rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm font-mono"
-          />
-        </label>
-
-        {/* [BARU] Edit Tanggal Kedatangan */}
-        <label className="block text-sm text-slate-600 dark:text-slate-300">
-          Tanggal kedatangan
-          <input
-            type="date"
-            value={tanggal}
-            onChange={(e) => setTanggal(e.target.value)}
-            className="mt-1 w-full rounded-md border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#13130e] px-3 py-2 text-sm font-mono"
-          />
-        </label>
-
-        {valid && selisih > 0 && (
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Akan dibuat {selisih} marker baru (cetak dari kartu marker).
-          </p>
-        )}
-        {valid && selisih < 0 && (
-          <p className="text-xs text-amber-700 dark:text-amber-400">
-            {-selisih} marker akan dilepas. Stikernya harus dicopot dari pallet.
-          </p>
-        )}
-
-        <div className="flex justify-end gap-2">
-          <button
-            onClick={onClose}
-            disabled={saving}
-            className="rounded-md border border-slate-200 dark:border-[#2e2e25] px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#22221a] disabled:opacity-50"
+      </td>
+      <td className="whitespace-nowrap px-4 py-3">
+        <PoBadge po={doc.po_number} />
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-200">
+        {doc.ekspedisi || <span className="text-slate-400">-</span>}
+      </td>
+      <td className={muted}>{formatTanggal(doc.tanggal_kedatangan)}</td>
+      <td className="whitespace-nowrap px-4 py-3">
+        <ArucoBadge ids={doc.pallet_ids} bersama={doc.pallet_bersama} />
+      </td>
+      <td className={muted}>{formatDateTime(doc.created_at)}</td>
+      <td className="px-4 py-3">
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+          {doc.pallet_ids?.length > 0 && (
+            <Button
+              variant="icon"
+              title="Cetak semua marker PO ini"
+              onClick={() => printDocumentMarkers(doc)}
+              className="hover:text-[#4338ca] dark:hover:text-[#818cf8]"
+            >
+              <Printer className="h-4 w-4" />
+            </Button>
+          )}
+          <Button
+            variant="icon"
+            title="Unduh file Excel"
+            onClick={onDownload}
+            className="hover:text-green-600 dark:hover:text-green-400"
           >
-            Batal
-          </button>
-          <button
-            onClick={save}
-            disabled={!valid || saving}
-            className="inline-flex items-center gap-2 rounded-md bg-[#4338ca] px-4 py-2 text-sm font-medium text-white hover:bg-[#3730a3] disabled:opacity-50 transition-colors"
+            <FileSpreadsheet className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="icon"
+            title="Hapus dokumen"
+            onClick={onDelete}
+            loading={deleting}
+            className="hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/30 dark:hover:text-red-400"
           >
-            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-            Simpan
-          </button>
+            {!deleting && <Trash2 className="h-4 w-4" />}
+          </Button>
         </div>
-      </div>
-    </div>
+      </td>
+    </tr>
   );
 }
