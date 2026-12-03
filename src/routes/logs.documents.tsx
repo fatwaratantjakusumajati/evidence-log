@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Download,
   FileSpreadsheet,
+  FileText,
   ImagePlus,
   Inbox,
   Loader2,
@@ -852,10 +853,12 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
 
   const pick = (f: File | null | undefined) => {
     if (!f) return;
-    if (!["image/jpeg", "image/png"].includes(f.type)) return void toast.error("Format harus JPG atau PNG.");
+    if (!["image/jpeg", "image/png", "application/pdf"].includes(f.type))
+      return void toast.error("Format harus JPG, PNG, atau PDF.");
     if (f.size > MAX_UPLOAD_BYTES) return void toast.error("Ukuran file maksimal 8 MB.");
     setFile(f);
-    setPreview(URL.createObjectURL(f));
+    // PDF tidak bisa ditampilkan lewat <img>, jadi tanpa preview gambar
+    setPreview(f.type.startsWith("image/") ? URL.createObjectURL(f) : null);
   };
 
   const submit = async () => {
@@ -888,7 +891,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
           Upload Dokumen
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400">
-          Invoice, PO, kwitansi, surat jalan, dll. Format JPG/PNG, maksimal 8 MB.
+          Invoice, PO, kwitansi, surat jalan, dll. Format JPG/PNG/PDF, maksimal 8 MB.
         </p>
       </div>
 
@@ -912,6 +915,13 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
       >
         {preview ? (
           <img src={preview} alt="Preview" className="max-h-56 rounded-md object-contain" />
+        ) : file ? (
+          <>
+            <FileText className="mb-2 h-10 w-10 text-slate-400" strokeWidth={1.5} />
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              PDF dipilih. Klik untuk mengganti.
+            </p>
+          </>
         ) : (
           <>
             <ImagePlus className="mb-2 h-10 w-10 text-slate-400" strokeWidth={1.5} />
@@ -923,7 +933,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
         <input
           ref={inputRef}
           type="file"
-          accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+          accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
           className="hidden"
           onChange={(e) => pick(e.target.files?.[0])}
         />

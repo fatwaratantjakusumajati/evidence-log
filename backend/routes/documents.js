@@ -347,7 +347,7 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
 // Route ini ikut gerbang requireAuth di server.js (wajib login). Browser tidak
 // pernah bicara langsung ke n8n: backend yang meneruskan file ke webhook n8n
 // lewat jaringan internal Docker, jadi webhook n8n tidak perlu dibuka ke publik.
-const ALLOWED_UPLOAD_TYPES = ["image/jpeg", "image/png"];
+const ALLOWED_UPLOAD_TYPES = ["image/jpeg", "image/png", "application/pdf"];
 
 router.post("/upload", upload.single("file"), async (req, res) => {
   try {
@@ -359,7 +359,7 @@ router.post("/upload", upload.single("file"), async (req, res) => {
       return res.status(400).json({ error: "File belum dipilih." });
     }
     if (!ALLOWED_UPLOAD_TYPES.includes(req.file.mimetype)) {
-      return res.status(400).json({ error: "Format file harus JPG atau PNG." });
+      return res.status(400).json({ error: "Format file harus JPG, PNG, atau PDF." });
     }
 
     // jumlah pallet BARU (boleh 0 bila hanya menggabung) + id pallet aktif yang digabung
@@ -412,7 +412,7 @@ router.post("/upload", upload.single("file"), async (req, res) => {
     form.append(
       "file",
       new Blob([req.file.buffer], { type: req.file.mimetype }),
-      req.file.originalname || "dokumen.jpg",
+      req.file.originalname || (req.file.mimetype === "application/pdf" ? "dokumen.pdf" : "dokumen.jpg"),
     );
     // "N" atau "N+id,id": satu kolom supaya workflow n8n tidak perlu diubah
     form.append(
