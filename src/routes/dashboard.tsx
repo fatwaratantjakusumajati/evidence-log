@@ -151,7 +151,10 @@ function buildHourlyFromStats(raw: VehicleIntervalRaw[]): HourlyBin[] {
   raw.forEach((item) => {
     const h = extractHour(item.hour);
     if (isNaN(h) || h < 0 || h > 23) return;
-    const cls = (item.jenis_kendaraan || "").includes("Truk") ? "Truk" : "Mobil";
+    const cls =
+      (item.jenis_kendaraan || "").includes("Truk") || item.jenis_kendaraan === "Pickup"
+        ? "Truk"
+        : "Mobil";
     // FIX: sebelumnya baris ini hilang, jadi total dari API tidak pernah
     // benar-benar dijumlahkan ke bin manapun -- itu sebabnya chart selalu
     // menampilkan nol di semua titik walau datanya ada di response.
@@ -387,6 +390,7 @@ function Dashboard() {
   const { data: offlineCams = [], dataUpdatedAt: camsAt } = useQuery<CameraOfflineEvent[]>({
     queryKey: ["camera_offline_events", "preview", startDate, endDate],
     meta: { showErrorToast: true, errorLabel: "Status Kamera" },
+    refetchInterval: 15000,
     queryFn: async () => {
       const params = new URLSearchParams({ class_name: "KAMERA OFFLINE", limit: "4" });
       if (startDate) params.append("start_date", startDate);
@@ -430,13 +434,14 @@ function Dashboard() {
     data: cameraStats,
     isLoading: isCameraStatsLoading,
     dataUpdatedAt: camStatsAt,
-  } = useQuery<{ mati: number }>({
+  } = useQuery<{ mati: number; online?: number; total?: number }>({
     queryKey: ["camera_status", startDate, endDate],
     // PENTING: sebelumnya kegagalan fetch di sini mengembalikan { mati: 0 },
     // yang berarti "0 kamera mati" ditampilkan ke dashboard walau requestnya
     // sebenarnya gagal total -- bisa menutupi kejadian kamera offline yang
     // sungguhan. Sekarang kegagalan benar-benar dilempar sebagai error.
     meta: { showErrorToast: true, errorLabel: "Status Kamera" },
+    refetchInterval: 15000,
     queryFn: async () => {
       const params = new URLSearchParams();
       if (startDate) params.append("start_date", startDate);
@@ -455,7 +460,11 @@ function Dashboard() {
     // Aturan yang sama dengan buildHourlyFromStats: mengandung "Truk" = Truk, selain itu Mobil.
     vehicleIntervalRaw.forEach((item) => {
       const n = Number(item.total) || 0;
-      if ((item.jenis_kendaraan || "").includes("Truk")) truk += n;
+      if (
+        (item.jenis_kendaraan || "").includes("Truk") ||
+        item.jenis_kendaraan === "Pickup"
+      )
+        truk += n;
       else mobil += n;
     });
     return { mobil, truk };
@@ -585,6 +594,8 @@ function Dashboard() {
     [vehicleIntervalRaw],
   );
   const camerasDown = Number(cameraStats?.mati ?? 0);
+  const totalCameras =
+    cameraStats?.total && Number(cameraStats.total) > 0 ? Number(cameraStats.total) : TOTAL_CAMERAS;
   // Waktu terakhir browser berhasil mengambil data dari server (yang terbaru di antara semua query halaman ini)
   const lastUpdatedAt = Math.max(
     vehiclesAt,
@@ -681,8 +692,8 @@ function Dashboard() {
             value={camerasDown === 0 ? "100% Online" : `${camerasDown} Offline`}
             hint={
               camerasDown === 0
-                ? `${TOTAL_CAMERAS}/${TOTAL_CAMERAS} Kamera Beroperasi`
-                : `dari ${TOTAL_CAMERAS} total kamera`
+                ? `${totalCameras}/${totalCameras} Kamera Beroperasi`
+                : `dari ${totalCameras} total kamera`
             }
             isLoading={isCameraStatsLoading}
             onClick={() => navigate({ to: "/logs/cameras" })}
@@ -953,7 +964,9 @@ function Dashboard() {
                         ) || group.events[group.events.length - 1];
                       const platNomor = masuk.plat_nomor || keluar.plat_nomor;
 
-                      const isTrukGroup = masuk.jenis_kendaraan.includes("Truk");
+                      const isTrukGroup =
+                        masuk.jenis_kendaraan.includes("Truk") ||
+                        masuk.jenis_kendaraan === "Pickup";
                       const muatanEventsPrev = group.events
                         .filter((e) => e.status_muatan && e.status_muatan.trim() !== "")
                         .sort(

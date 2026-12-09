@@ -20,10 +20,23 @@ import { authFetch } from "@/lib/auth";
 
 const PAGE_SIZE = 20;
 
-type CameraOfflineEvent = { id: number; camera: string; class_name: string; created_at: string };
-type CameraUptimeRow = {
+type CameraOfflineEvent = {
+  id: number;
   camera: string;
+  class_name: string;
+  status_sekarang?: string;
+  detail?: string | null;
+  created_at: string;
+};
+type CameraUptimeRow = {
+  kamera_id?: string;
+  camera: string;
+  host?: string;
+  channel?: string;
+  raw_status?: string;
   current_status: string;
+  detail?: string | null;
+  latency_detik?: number | null;
   last_event_at: string;
   offline_count: number;
   total_offline_seconds: number;
@@ -88,6 +101,7 @@ function CamerasPage() {
   } = useQuery({
     queryKey: ["camera_offline_events", page, startDate, endDate],
     meta: { showErrorToast: true, errorLabel: "Laporan Kamera Mati" },
+    refetchInterval: 15000,
     queryFn: async () => {
       const params = new URLSearchParams({
         page: String(page),
@@ -111,6 +125,7 @@ function CamerasPage() {
   }>({
     queryKey: ["camera_uptime", startDate, endDate],
     meta: { showErrorToast: true, errorLabel: "Uptime Kamera" },
+    refetchInterval: 15000,
     queryFn: async () => {
       const params = new URLSearchParams();
       if (startDate) params.append("start_date", startDate);
@@ -306,12 +321,18 @@ function CamerasPage() {
                     const isOnline = row.current_status === "KAMERA ONLINE";
                     return (
                       <tr
-                        key={row.camera}
+                        key={row.kamera_id || row.camera}
                         className="border-b last:border-b-0"
                         style={{ borderColor: t.border }}
                       >
                         <td className="px-5 py-3 font-medium" style={{ color: t.textMain }}>
-                          {row.camera}
+                          <div>{row.camera}</div>
+                          {(row.host || row.channel) && (
+                            <div className="text-xs font-mono" style={{ color: t.textMuted }}>
+                              {row.host}
+                              {row.channel ? ` · ch ${row.channel}` : ""}
+                            </div>
+                          )}
                         </td>
                         <td className="px-5 py-3">
                           <span
@@ -327,8 +348,17 @@ function CamerasPage() {
                               className="h-1.5 w-1.5 rounded-full"
                               style={{ backgroundColor: isOnline ? "#22c55e" : "#ef4444" }}
                             />
-                            {isOnline ? "Online" : "Offline"}
+                            {isOnline
+                              ? "Online"
+                              : row.raw_status && row.raw_status !== "OFFLINE"
+                                ? `Offline (${row.raw_status})`
+                                : "Offline"}
                           </span>
+                          {!isOnline && row.detail && (
+                            <div className="mt-1 text-xs" style={{ color: t.textMuted }}>
+                              {row.detail}
+                            </div>
+                          )}
                         </td>
                         <td className="px-5 py-3 font-mono" style={{ color: t.textMain }}>
                           {row.offline_count}x
@@ -475,18 +505,30 @@ function CamerasPage() {
                               >
                                 <CameraOff className="h-4 w-4" />
                               </div>
-                              <span
-                                className="text-sm font-medium font-space transition-colors duration-300"
-                                style={{ color: t.textMain }}
-                              >
-                                {c.camera}
-                              </span>
-                              <span
-                                className="rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors duration-300"
-                                style={{ backgroundColor: t.dangerBg, color: t.dangerText }}
-                              >
-                                OFFLINE
-                              </span>
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className="text-sm font-medium font-space transition-colors duration-300"
+                                    style={{ color: t.textMain }}
+                                  >
+                                    {c.camera}
+                                  </span>
+                                  <span
+                                    className="rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors duration-300"
+                                    style={{ backgroundColor: t.dangerBg, color: t.dangerText }}
+                                  >
+                                    {c.status_sekarang || "OFFLINE"}
+                                  </span>
+                                </div>
+                                {c.detail && (
+                                  <p
+                                    className="mt-0.5 text-xs transition-colors duration-300"
+                                    style={{ color: t.textMuted }}
+                                  >
+                                    {c.detail}
+                                  </p>
+                                )}
+                              </div>
                             </div>
                           </td>
                           <td className="px-5 py-4 text-right">

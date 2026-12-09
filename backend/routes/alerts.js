@@ -66,6 +66,57 @@ router.get("/", async (req, res) => {
     let conditions = [];
     let params = [];
 
+    const isCameraQuery = class_name === "KAMERA OFFLINE" || class_name === "KAMERA ONLINE";
+    if (isCameraQuery) {
+      const camConds = [
+        class_name === "KAMERA ONLINE"
+          ? `status_sekarang = 'ONLINE'`
+          : `status_sekarang <> 'ONLINE'`,
+      ];
+      const camParams = [];
+      if (start_date) {
+        camParams.push(start_date);
+        camConds.push(`timestamp >= $${camParams.length}`);
+      }
+      if (end_date) {
+        camParams.push(endOfDayBoundary(end_date));
+        camConds.push(`timestamp <= $${camParams.length}`);
+      }
+      const camWhere = "WHERE " + camConds.join(" AND ");
+      const camDataQuery = `
+        SELECT id,
+               kamera_nama AS camera,
+               host,
+               channel,
+               status_sekarang AS raw_status,
+               ('KAMERA ' || status_sekarang) AS class_name,
+               status_sekarang,
+               detail,
+               timestamp AS created_at
+        FROM camera_status_log
+        ${camWhere}
+        ORDER BY timestamp DESC, id DESC
+        LIMIT $${camParams.length + 1} OFFSET $${camParams.length + 2}
+      `;
+      const camCountQuery = `
+        SELECT COUNT(*) AS total
+        FROM camera_status_log
+        ${camWhere}
+      `;
+      const [camData, camTotal] = await Promise.all([
+        pool.query(camDataQuery, [...camParams, limit, offset]),
+        pool.query(camCountQuery, camParams),
+      ]);
+      const totalCount = parseInt(camTotal.rows[0].total);
+      return res.json({
+        data: camData.rows,
+        total: totalCount,
+        page: Number(page),
+        limit: Number(limit),
+        totalPages: Math.ceil(totalCount / Number(limit)),
+      });
+    }
+
     // 🔽 Filter default: jangan tampilkan log kamera
     conditions.push(`class_name NOT IN ('KAMERA OFFLINE', 'KAMERA ONLINE')`);
 
@@ -196,24 +247,37 @@ router.get("/stats/camera-status", async (req, res) => {
     const params = [];
     if (start_date) {
       params.push(start_date);
-      conds.push(`created_at >= $${params.length}`);
+      conds.push(`timestamp >= $${params.length}`);
     }
     if (end_date) {
       params.push(endOfDayBoundary(end_date));
-      conds.push(`created_at <= $${params.length}`);
+      conds.push(`timestamp <= $${params.length}`);
     }
-    const dateClause = conds.length > 0 ? `AND ${conds.join(" AND ")}` : "";
 
-    const query = `
-      SELECT COUNT(*) AS mati
-      FROM (
-        SELECT DISTINCT ON (camera) camera, class_name
-        FROM alert_log
-        WHERE class_name IN ('KAMERA OFFLINE', 'KAMERA ONLINE') ${dateClause}
-        ORDER BY camera, created_at DESC
-      ) latest_status
-      WHERE class_name = 'KAMERA OFFLINE'
-    `;
+    let query;
+    if (conds.length > 0) {
+      const dateClause = conds.join(" AND ");
+      query = `
+        SELECT
+          COUNT(*) FILTER (WHERE status_sekarang <> 'ONLINE')::int AS mati,
+          COUNT(*) FILTER (WHERE status_sekarang = 'ONLINE')::int AS online,
+          COUNT(*)::int AS total
+        FROM (
+          SELECT DISTINCT ON (kamera_id) kamera_id, status_sekarang
+          FROM camera_status_log
+          WHERE ${dateClause}
+          ORDER BY kamera_id, timestamp DESC, id DESC
+        ) latest_status
+      `;
+    } else {
+      query = `
+        SELECT
+          COUNT(*) FILTER (WHERE status_sekarang <> 'ONLINE')::int AS mati,
+          COUNT(*) FILTER (WHERE status_sekarang = 'ONLINE')::int AS online,
+          COUNT(*)::int AS total
+        FROM camera_status
+      `;
+    }
 
     const result = await pool.query(query, params);
     res.json(result.rows[0]);
@@ -235,33 +299,62 @@ router.get("/export-pdf", async (req, res) => {
     let params = [];
 
     const isCameraExport = class_name && class_name.toLowerCase().includes("kamera");
-    if (!isCameraExport) {
+    let result;
+    if (isCameraExport) {
+      const camConds = [`status_sekarang <> 'ONLINE'`];
+      if (start_date) {
+        params.push(start_date);
+        camConds.push(`timestamp >= $${params.length}`);
+      }
+      if (end_date) {
+        params.push(endOfDayBoundary(end_date));
+        camConds.push(`timestamp <= $${params.length}`);
+      }
+      result = await pool.query(
+        `
+        SELECT id,
+               kamera_nama AS camera,
+               ('KAMERA ' || status_sekarang) AS class_name,
+               0 AS duration,
+               timestamp,
+               NULL AS foto_base64,
+               NULL AS file_name,
+               status_sekarang AS alert_level,
+               timestamp AS first_detected,
+               timestamp AS created_at
+        FROM camera_status_log
+        WHERE ${camConds.join(" AND ")}
+        ORDER BY timestamp DESC, id DESC
+      `,
+        params,
+      );
+    } else {
       params.push(MIN_STAGING_DURATION_SECONDS);
       conditions.push(`duration >= $${params.length}`);
-    }
 
-    if (class_name) {
-      params.push(class_name);
-      conditions.push(`class_name = $${params.length}`);
-    }
-    if (start_date) {
-      params.push(start_date);
-      conditions.push(`created_at >= $${params.length}`);
-    }
-    if (end_date) {
-      params.push(endOfDayBoundary(end_date));
-      conditions.push(`created_at <= $${params.length}`);
-    }
+      if (class_name) {
+        params.push(class_name);
+        conditions.push(`class_name = $${params.length}`);
+      }
+      if (start_date) {
+        params.push(start_date);
+        conditions.push(`created_at >= $${params.length}`);
+      }
+      if (end_date) {
+        params.push(endOfDayBoundary(end_date));
+        conditions.push(`created_at <= $${params.length}`);
+      }
 
-    let whereClause = conditions.length > 0 ? "WHERE " + conditions.join(" AND ") : "";
-    const result = await pool.query(
-      `
-      SELECT id, camera, class_name, duration, timestamp, foto_base64, file_name, alert_level, first_detected, created_at
-      FROM alert_log ${whereClause}
-      ORDER BY created_at DESC
-    `,
-      params,
-    );
+      let whereClause = conditions.length > 0 ? "WHERE " + conditions.join(" AND ") : "";
+      result = await pool.query(
+        `
+        SELECT id, camera, class_name, duration, timestamp, foto_base64, file_name, alert_level, first_detected, created_at
+        FROM alert_log ${whereClause}
+        ORDER BY created_at DESC
+      `,
+        params,
+      );
+    }
 
     if (result.rows.length === 0) {
       return res.status(404).send("Tidak ada data untuk diekspor.");
@@ -391,11 +484,11 @@ router.get("/stats/camera-uptime", async (req, res) => {
     const params = [];
     if (start_date) {
       params.push(start_date);
-      conds.push(`created_at >= $${params.length}`);
+      conds.push(`timestamp >= $${params.length}`);
     }
     if (end_date) {
       params.push(endOfDayBoundary(end_date));
-      conds.push(`created_at <= $${params.length}`);
+      conds.push(`timestamp <= $${params.length}`);
     }
 
     let dateClause;
@@ -414,36 +507,51 @@ router.get("/stats/camera-uptime", async (req, res) => {
       dateClause = conds.join(" AND ");
       periodSeconds = 7 * 24 * 3600;
     } else {
-      dateClause = `created_at >= NOW() - INTERVAL '7 days'`;
+      dateClause = `timestamp >= NOW() - INTERVAL '7 days'`;
       periodSeconds = 7 * 24 * 3600;
     }
 
     const query = `
-      WITH events AS (
-        SELECT camera, class_name, duration, created_at
-        FROM alert_log
-        WHERE class_name IN ('KAMERA OFFLINE', 'KAMERA ONLINE') AND ${dateClause}
+      WITH ordered AS (
+        SELECT
+          kamera_id,
+          kamera_nama,
+          status_sekarang,
+          timestamp,
+          LEAD(timestamp) OVER (PARTITION BY kamera_id ORDER BY timestamp ASC, id ASC) AS next_ts
+        FROM camera_status_log
       ),
-      latest AS (
-        SELECT DISTINCT ON (camera) camera, class_name AS current_status, created_at AS last_event_at
-        FROM alert_log
-        WHERE class_name IN ('KAMERA OFFLINE', 'KAMERA ONLINE')
-        ORDER BY camera, created_at DESC
+      events AS (
+        SELECT
+          kamera_id,
+          status_sekarang,
+          EXTRACT(EPOCH FROM (COALESCE(next_ts, NOW()) - timestamp))::bigint AS seg_seconds
+        FROM ordered
+        WHERE ${dateClause}
+      ),
+      agg AS (
+        SELECT
+          kamera_id,
+          COUNT(*) FILTER (WHERE status_sekarang <> 'ONLINE') AS offline_count,
+          COALESCE(SUM(GREATEST(seg_seconds, 0)) FILTER (WHERE status_sekarang <> 'ONLINE'), 0) AS total_offline_seconds
+        FROM events
+        GROUP BY kamera_id
       )
       SELECT
-        latest.camera,
-        latest.current_status,
-        latest.last_event_at,
+        cs.kamera_id,
+        cs.kamera_nama AS camera,
+        cs.host,
+        cs.channel,
+        cs.status_sekarang AS raw_status,
+        CASE WHEN cs.status_sekarang = 'ONLINE' THEN 'KAMERA ONLINE' ELSE 'KAMERA OFFLINE' END AS current_status,
+        cs.detail,
+        cs.latency_detik,
+        cs.updated_at AS last_event_at,
         COALESCE(agg.offline_count, 0) AS offline_count,
         COALESCE(agg.total_offline_seconds, 0) AS total_offline_seconds
-      FROM latest
-      LEFT JOIN (
-        SELECT camera, COUNT(*) AS offline_count, SUM(duration) AS total_offline_seconds
-        FROM events
-        WHERE class_name = 'KAMERA OFFLINE'
-        GROUP BY camera
-      ) agg ON agg.camera = latest.camera
-      ORDER BY latest.camera ASC
+      FROM camera_status cs
+      LEFT JOIN agg ON agg.kamera_id = cs.kamera_id
+      ORDER BY cs.kamera_id ASC
     `;
 
     const result = await pool.query(query, params);
@@ -454,8 +562,14 @@ router.get("/stats/camera-uptime", async (req, res) => {
         Math.min(100, ((periodSeconds - offlineSeconds) / periodSeconds) * 100),
       );
       return {
+        kamera_id: r.kamera_id,
         camera: r.camera,
+        host: r.host,
+        channel: r.channel,
+        raw_status: r.raw_status,
         current_status: r.current_status,
+        detail: r.detail,
+        latency_detik: r.latency_detik,
         last_event_at: r.last_event_at,
         offline_count: Number(r.offline_count) || 0,
         total_offline_seconds: offlineSeconds,

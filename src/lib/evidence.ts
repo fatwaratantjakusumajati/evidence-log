@@ -138,7 +138,7 @@ export function generateAutoDescription(vehicle: VehicleForDescription) {
   // Info muatan - HANYA untuk truk di cam1/cam3 DAN jika ada data
   // "-" = penanda sementara dari aw.py (status muatan baru ditentukan saat KELUAR), jangan ditampilkan
   if (
-    jenis_kendaraan.includes("Truk") &&
+    (jenis_kendaraan.includes("Truk") || jenis_kendaraan === "Pickup") &&
     status_muatan &&
     status_muatan.trim() !== "" &&
     status_muatan.trim() !== "-"

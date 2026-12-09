@@ -260,7 +260,7 @@ router.get("/stats/weekly", async (req, res) => {
           group_key,
           COUNT(*) AS trips,
           COUNT(DISTINCT CASE WHEN jenis_kejadian = 'MASUK' THEN group_key END) AS arrivals,
-          COUNT(DISTINCT CASE WHEN jenis_kejadian = 'SIKLUS_SELAI' OR jenis_kejadian = 'KELUAR' THEN group_key END) AS departures
+          COUNT(DISTINCT CASE WHEN jenis_kejadian = 'SIKLUS_SELESAI' OR jenis_kejadian = 'KELUAR' THEN group_key END) AS departures
         FROM filtered
         GROUP BY date_trunc('week', timestamp), group_key
         ORDER BY week_start DESC, group_key
@@ -296,16 +296,19 @@ router.get("/export-pdf", async (req, res) => {
     // FIX: bangun filter tanggal secara independen (mendukung rentang terbuka)
     const vConds = [];
     const aConds = [];
+    const cConds = [];
     const dateParams = [];
     if (start_date) {
       dateParams.push(start_date);
       vConds.push(`timestamp >= $${dateParams.length}`);
       aConds.push(`created_at >= $${dateParams.length}`);
+      cConds.push(`timestamp >= $${dateParams.length}`);
     }
     if (end_date) {
       dateParams.push(endOfDayBoundary(end_date));
       vConds.push(`timestamp <= $${dateParams.length}`);
       aConds.push(`created_at <= $${dateParams.length}`);
+      cConds.push(`timestamp <= $${dateParams.length}`);
     }
     // PERBAIKAN: sama seperti /stats/hourly -- kecualikan deteksi yang
     // sudah ditandai false positive supaya laporan eksekutif (PDF) tidak
@@ -314,10 +317,11 @@ router.get("/export-pdf", async (req, res) => {
       (vConds.length > 0 ? vConds.join(" AND ") : `timestamp >= CURRENT_DATE`) +
       " AND is_false_positive IS NOT TRUE";
     const aDate = aConds.length > 0 ? aConds.join(" AND ") : `created_at >= CURRENT_DATE`;
+    const cDate = cConds.length > 0 ? cConds.join(" AND ") : `timestamp >= CURRENT_DATE`;
 
     const vehicleQuery = `SELECT jenis_kendaraan, COUNT(*) as total FROM vehicle_log WHERE ${vDate} GROUP BY jenis_kendaraan`;
     const stagingQuery = `SELECT COUNT(*) as total FROM alert_log WHERE LOWER(class_name) = 'box' AND ${aDate}`;
-    const cameraQuery = `SELECT COUNT(*) as total FROM alert_log WHERE class_name = 'KAMERA OFFLINE' AND ${aDate}`;
+    const cameraQuery = `SELECT COUNT(*) as total FROM camera_status_log WHERE status_sekarang <> 'ONLINE' AND ${cDate}`;
     const fotoQuery = `SELECT timestamp, jenis_kendaraan, warna, confidence, gambar_base64, status_muatan FROM vehicle_log WHERE ${vDate} ORDER BY timestamp DESC LIMIT 25`;
     const fotoStaging = `SELECT created_at, camera, class_name, foto_base64 FROM alert_log WHERE LOWER(class_name) = 'box' AND ${aDate} ORDER BY created_at DESC LIMIT 15`;
 
@@ -333,16 +337,17 @@ router.get("/export-pdf", async (req, res) => {
       totalTruk = 0,
       totalMotor = 0;
     vehicles.rows.forEach((v) => {
-      if (v.jenis_kendaraan === "Mobil") totalMobil = Number(v.total);
-      else if (v.jenis_kendaraan === "Truk") totalTruk = Number(v.total);
-      else if (v.jenis_kendaraan.includes("Motor")) totalMotor = Number(v.total);
+      if (v.jenis_kendaraan === "Mobil") totalMobil += Number(v.total);
+      else if (v.jenis_kendaraan === "Truk" || v.jenis_kendaraan === "Pickup")
+        totalTruk += Number(v.total);
+      else if (v.jenis_kendaraan.includes("Motor")) totalMotor += Number(v.total);
     });
 
     let vehicleGrid = "",
       stagingGrid = "";
     fotos.rows.forEach((v) => {
       let muatanHtml = "";
-      if (v.jenis_kendaraan === "Truk" && v.status_muatan) {
+      if ((v.jenis_kendaraan === "Truk" || v.jenis_kendaraan === "Pickup") && v.status_muatan) {
         muatanHtml = `<div class="detail">🚛 Muatan: ${v.status_muatan}</div>`;
       }
       vehicleGrid += `<div class="card"><div class="img"><img src="data:image/jpeg;base64,${v.gambar_base64}" /></div><div class="info"><div class="title">${v.jenis_kendaraan}</div><div class="detail">${v.warna} · ${new Date(v.timestamp).toLocaleString("id-ID")}</div>${muatanHtml}</div></div>`;

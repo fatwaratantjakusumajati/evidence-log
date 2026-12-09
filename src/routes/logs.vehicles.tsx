@@ -555,7 +555,9 @@ function VehicleLogsPage() {
 
                       const platNomor = masuk.plat_nomor || keluar.plat_nomor;
 
-                      const isTrukGroup = masuk.jenis_kendaraan.includes("Truk");
+                      const isTrukGroup =
+                        masuk.jenis_kendaraan.includes("Truk") ||
+                        masuk.jenis_kendaraan === "Pickup";
                       const muatanEvents = group.events
                         .filter((e) => e.status_muatan && e.status_muatan.trim() !== "")
                         .sort(
@@ -669,7 +671,8 @@ function VehicleLogsPage() {
 
                     const v = group.events[0];
                     const isFP = v.is_false_positive === true;
-                    const isTruk = v.jenis_kendaraan.includes("Truk");
+                    const isTruk =
+                      v.jenis_kendaraan.includes("Truk") || v.jenis_kendaraan === "Pickup";
                     const isCam1 = v.kamera_nama === "Loading Kiri";
                     const hasCargo = v.status_muatan && v.status_muatan.trim() !== "";
 
