@@ -321,7 +321,7 @@ router.get("/export-pdf", async (req, res) => {
 
     const vehicleQuery = `SELECT jenis_kendaraan, COUNT(*) as total FROM vehicle_log WHERE ${vDate} GROUP BY jenis_kendaraan`;
     const stagingQuery = `SELECT COUNT(*) as total FROM alert_log WHERE LOWER(class_name) = 'box' AND ${aDate}`;
-    const cameraQuery = `SELECT COUNT(*) as total FROM camera_status_log WHERE status_sekarang <> 'ONLINE' AND ${cDate}`;
+    const cameraQuery = `SELECT COUNT(*) as total FROM camera_status_log WHERE kamera_id <> '' AND status_sekarang = 'OFFLINE' AND ${cDate}`;
     const fotoQuery = `SELECT timestamp, jenis_kendaraan, warna, confidence, gambar_base64, status_muatan FROM vehicle_log WHERE ${vDate} ORDER BY timestamp DESC LIMIT 25`;
     const fotoStaging = `SELECT created_at, camera, class_name, foto_base64 FROM alert_log WHERE LOWER(class_name) = 'box' AND ${aDate} ORDER BY created_at DESC LIMIT 15`;
 

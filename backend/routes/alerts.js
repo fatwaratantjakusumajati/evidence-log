@@ -69,9 +69,10 @@ router.get("/", async (req, res) => {
     const isCameraQuery = class_name === "KAMERA OFFLINE" || class_name === "KAMERA ONLINE";
     if (isCameraQuery) {
       const camConds = [
+        `kamera_id <> ''`,
         class_name === "KAMERA ONLINE"
           ? `status_sekarang = 'ONLINE'`
-          : `status_sekarang <> 'ONLINE'`,
+          : `status_sekarang = 'OFFLINE'`,
       ];
       const camParams = [];
       if (start_date) {
@@ -259,23 +260,24 @@ router.get("/stats/camera-status", async (req, res) => {
       const dateClause = conds.join(" AND ");
       query = `
         SELECT
-          COUNT(*) FILTER (WHERE status_sekarang <> 'ONLINE')::int AS mati,
+          COUNT(*) FILTER (WHERE status_sekarang = 'OFFLINE')::int AS mati,
           COUNT(*) FILTER (WHERE status_sekarang = 'ONLINE')::int AS online,
           COUNT(*)::int AS total
         FROM (
           SELECT DISTINCT ON (kamera_id) kamera_id, status_sekarang
           FROM camera_status_log
-          WHERE ${dateClause}
+          WHERE kamera_id <> '' AND status_sekarang IN ('ONLINE', 'OFFLINE') AND ${dateClause}
           ORDER BY kamera_id, timestamp DESC, id DESC
         ) latest_status
       `;
     } else {
       query = `
         SELECT
-          COUNT(*) FILTER (WHERE status_sekarang <> 'ONLINE')::int AS mati,
+          COUNT(*) FILTER (WHERE status_sekarang = 'OFFLINE')::int AS mati,
           COUNT(*) FILTER (WHERE status_sekarang = 'ONLINE')::int AS online,
           COUNT(*)::int AS total
         FROM camera_status
+        WHERE kamera_id <> '' AND status_sekarang IN ('ONLINE', 'OFFLINE')
       `;
     }
 
@@ -301,7 +303,7 @@ router.get("/export-pdf", async (req, res) => {
     const isCameraExport = class_name && class_name.toLowerCase().includes("kamera");
     let result;
     if (isCameraExport) {
-      const camConds = [`status_sekarang <> 'ONLINE'`];
+      const camConds = [`kamera_id <> ''`, `status_sekarang = 'OFFLINE'`];
       if (start_date) {
         params.push(start_date);
         camConds.push(`timestamp >= $${params.length}`);
@@ -520,6 +522,7 @@ router.get("/stats/camera-uptime", async (req, res) => {
           timestamp,
           LEAD(timestamp) OVER (PARTITION BY kamera_id ORDER BY timestamp ASC, id ASC) AS next_ts
         FROM camera_status_log
+        WHERE kamera_id <> '' AND status_sekarang IN ('ONLINE', 'OFFLINE')
       ),
       events AS (
         SELECT
@@ -527,13 +530,13 @@ router.get("/stats/camera-uptime", async (req, res) => {
           status_sekarang,
           EXTRACT(EPOCH FROM (COALESCE(next_ts, NOW()) - timestamp))::bigint AS seg_seconds
         FROM ordered
-        WHERE ${dateClause}
+        WHERE kamera_id <> '' AND status_sekarang IN ('ONLINE', 'OFFLINE') AND ${dateClause}
       ),
       agg AS (
         SELECT
           kamera_id,
-          COUNT(*) FILTER (WHERE status_sekarang <> 'ONLINE') AS offline_count,
-          COALESCE(SUM(GREATEST(seg_seconds, 0)) FILTER (WHERE status_sekarang <> 'ONLINE'), 0) AS total_offline_seconds
+          COUNT(*) FILTER (WHERE status_sekarang = 'OFFLINE') AS offline_count,
+          COALESCE(SUM(GREATEST(seg_seconds, 0)) FILTER (WHERE status_sekarang = 'OFFLINE'), 0) AS total_offline_seconds
         FROM events
         GROUP BY kamera_id
       )
@@ -551,6 +554,7 @@ router.get("/stats/camera-uptime", async (req, res) => {
         COALESCE(agg.total_offline_seconds, 0) AS total_offline_seconds
       FROM camera_status cs
       LEFT JOIN agg ON agg.kamera_id = cs.kamera_id
+      WHERE cs.kamera_id <> '' AND cs.status_sekarang IN ('ONLINE', 'OFFLINE')
       ORDER BY cs.kamera_id ASC
     `;
 
