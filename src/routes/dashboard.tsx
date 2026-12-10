@@ -433,6 +433,7 @@ function Dashboard() {
   const {
     data: cameraStats,
     isLoading: isCameraStatsLoading,
+    isError: isCameraStatsError,
     dataUpdatedAt: camStatsAt,
   } = useQuery<{ mati: number; online?: number; total?: number }>({
     queryKey: ["camera_status", startDate, endDate],
@@ -594,8 +595,13 @@ function Dashboard() {
     [vehicleIntervalRaw],
   );
   const camerasDown = Number(cameraStats?.mati ?? 0);
-  const totalCameras =
-    cameraStats?.total && Number(cameraStats.total) > 0 ? Number(cameraStats.total) : TOTAL_CAMERAS;
+  const hasCameraTotalField = typeof cameraStats?.total === "number";
+  const isCameraTableEmpty = hasCameraTotalField && Number(cameraStats.total) === 0;
+  const totalCameras = hasCameraTotalField ? Number(cameraStats.total) : TOTAL_CAMERAS;
+  const camerasOnline =
+    typeof cameraStats?.online === "number"
+      ? Number(cameraStats.online)
+      : Math.max(0, totalCameras - camerasDown);
   // Waktu terakhir browser berhasil mengambil data dari server (yang terbaru di antara semua query halaman ini)
   const lastUpdatedAt = Math.max(
     vehiclesAt,
@@ -678,22 +684,46 @@ function Dashboard() {
           />
           <KpiCard
             icon={
-              camerasDown === 0 ? (
+              isCameraStatsError || camerasDown > 0 ? (
+                <CameraOff className="h-5 w-5 text-red-600 dark:text-red-400" />
+              ) : isCameraTableEmpty || !cameraStats ? (
+                <span className="relative flex h-3 w-3">
+                  <span className="relative inline-flex rounded-full h-3 w-3 bg-amber-500"></span>
+                </span>
+              ) : (
                 <span className="relative flex h-3 w-3">
                   <span className="animate-pulse absolute inline-flex h-full w-full rounded-full bg-emerald-500/20"></span>
                   <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
                 </span>
-              ) : (
-                <CameraOff className="h-5 w-5 text-red-600 dark:text-red-400" />
               )
             }
-            accent={camerasDown === 0 ? "emerald" : "rose"}
+            accent={
+              isCameraStatsError || camerasDown > 0
+                ? "rose"
+                : isCameraTableEmpty || !cameraStats
+                  ? "amber"
+                  : "emerald"
+            }
             label="Status Kamera"
-            value={camerasDown === 0 ? "100% Online" : `${camerasDown} Offline`}
+            value={
+              isCameraStatsError
+                ? "Gagal Memuat"
+                : isCameraTableEmpty || !cameraStats
+                  ? "Belum Ada Data"
+                  : camerasDown === 0
+                    ? "100% Online"
+                    : `${camerasDown} Offline`
+            }
             hint={
-              camerasDown === 0
-                ? `${totalCameras}/${totalCameras} Kamera Beroperasi`
-                : `dari ${totalCameras} total kamera`
+              isCameraStatsError
+                ? "Gagal mengambil status kamera"
+                : isCameraTableEmpty
+                  ? "Menunggu data dari monitor kamera"
+                  : !cameraStats
+                    ? "Memuat…"
+                    : camerasDown === 0
+                      ? `${camerasOnline}/${totalCameras} Kamera Beroperasi`
+                      : `dari ${totalCameras} total kamera`
             }
             isLoading={isCameraStatsLoading}
             onClick={() => navigate({ to: "/logs/cameras" })}
