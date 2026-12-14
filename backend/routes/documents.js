@@ -171,6 +171,7 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
     const ekspedisi = cleanEkspedisi(req.body.ekspedisi);
     const tanggal_kedatangan = cleanTanggal(req.body.tanggal_kedatangan);
     const uploaded_by = req.body.uploaded_by || "n8n";
+    const po_no = String(req.body.po_no || "").trim() || null; // nomor PO dari sheet, dipakai untuk upsert
     const palletIn = parsePalletInput(req.body.jumlah_pallet);
     const jumlah_pallet = palletIn && palletIn.baru > 0 ? palletIn.baru : null; // pallet baru
     const gabung_ke = palletIn && palletIn.gabung.length ? palletIn.gabung : null; // pallet yang digabung
@@ -191,10 +192,67 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
       fs.writeFileSync(file_path, req.file.buffer);
     }
 
+    // --- UPSERT: kalau PO ini sudah pernah dikirim dari sheet, perbarui dokumen lama ---
+    let existing = null;
+    if (po_no) {
+      const q = await pool.query(
+        `SELECT id, file_path FROM documents
+          WHERE po_number = $1 AND uploaded_by = $2 ORDER BY id LIMIT 1`,
+        [po_no, uploaded_by],
+      );
+      existing = q.rows[0] || null;
+    }
+
+    if (existing) {
+      await pool.query(
+        `UPDATE documents SET
+           jenis_dokumen=$1, judul=$2, informasi=$3, tabel=$4, ringkasan=$5,
+           catatan=$6, full_text=$7,
+           file_name=COALESCE($8, file_name), file_path=COALESCE($9, file_path),
+           jumlah_pallet=$10, gabung_ke=$11, ekspedisi=$12, tanggal_kedatangan=$13
+         WHERE id=$14`,
+        [
+          jenis_dokumen,
+          judul,
+          JSON.stringify(informasi),
+          JSON.stringify(tabel),
+          JSON.stringify(ringkasan),
+          catatan,
+          full_text,
+          file_name,
+          file_path,
+          jumlah_pallet,
+          gabung_ke,
+          ekspedisi,
+          tanggal_kedatangan,
+          existing.id,
+        ],
+      );
+      // hapus file Excel lama kalau sudah diganti yang baru
+      if (
+        file_path &&
+        existing.file_path &&
+        existing.file_path !== file_path &&
+        fs.existsSync(existing.file_path)
+      ) {
+        fs.unlinkSync(existing.file_path);
+      }
+      logger.info(`♻️ Dokumen #${existing.id} (PO ${po_no}) diperbarui`);
+      return res.status(200).json({ success: true, id: existing.id, updated: true });
+    }
+
+    // Insert baru. po_number langsung diisi supaya edit berikutnya bisa dikenali,
+    // kecuali sudah dipakai dokumen lain (biar cek duplikat di /ingest/aruco tetap jalan).
+    let poForInsert = null;
+    if (po_no) {
+      const c = await pool.query(`SELECT 1 FROM documents WHERE po_number = $1 LIMIT 1`, [po_no]);
+      if (!c.rows.length) poForInsert = po_no;
+    }
+
     const result = await pool.query(
       `INSERT INTO documents
-         (jenis_dokumen, judul, informasi, tabel, ringkasan, catatan, full_text, file_name, file_path, uploaded_by, jumlah_pallet, gabung_ke, ekspedisi, tanggal_kedatangan)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         (jenis_dokumen, judul, informasi, tabel, ringkasan, catatan, full_text, file_name, file_path, uploaded_by, jumlah_pallet, gabung_ke, ekspedisi, tanggal_kedatangan, po_number)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
        RETURNING id, created_at`,
       [
         jenis_dokumen,
@@ -211,6 +269,7 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
         gabung_ke,
         ekspedisi,
         tanggal_kedatangan,
+        poForInsert,
       ],
     );
 
@@ -290,7 +349,11 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
         [documentId],
       );
       let baru = ada.rows;
-      if (!baru.length && jumlah > 0) baru = await alokasiPallet(client, documentId, jumlah);
+      if (jumlah > baru.length) {
+        // pallet lama dipakai ulang (stiker tetap valid), hanya selisihnya yang dialokasikan baru
+        const tambahan = await alokasiPallet(client, documentId, jumlah - baru.length, baru.length + 1);
+        baru = [...baru, ...tambahan];
+      }
       await client.query(`UPDATE documents SET po_number = $1 WHERE id = $2`, [
         poNumber,
         documentId,
