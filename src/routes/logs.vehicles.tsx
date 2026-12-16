@@ -29,11 +29,11 @@ import {
   ZoomIn,
   ShipWheel,
   Search,
-  Ship,
+  Clock,
+  Camera,
 } from "lucide-react";
 import { useState, useEffect, useMemo } from "react";
 import {
-  formatDateTime,
   formatShortDate,
   generateAutoDescription,
   classifyMuatanProcess,
@@ -146,13 +146,15 @@ function VehicleLogsPage() {
   const [selectedVehicle, setSelectedVehicle] = useState<VehicleLog | null>(null);
   const [historyVehicleId, setHistoryVehicleId] = useState<string | null>(null);
   const [zoomImage, setZoomImage] = useState<string | null>(null);
+  const [filterKamera, setFilterKamera] = useState("all");
 
   useEffect(() => {
-    document.body.style.overflow = selectedVehicle ? "hidden" : "unset";
+    const hasModal = Boolean(selectedVehicle || historyVehicleId || zoomImage);
+    document.body.style.overflow = hasModal ? "hidden" : "unset";
     return () => {
       document.body.style.overflow = "unset";
     };
-  }, [selectedVehicle]);
+  }, [selectedVehicle, historyVehicleId, zoomImage]);
 
   const {
     data: response,
@@ -176,7 +178,7 @@ function VehicleLogsPage() {
       return parseVehicleResponse(json, pageSize);
     },
     staleTime: 0,
-    refetchInterval: 3000,
+    refetchInterval: 15000,
   });
 
   const paginatedVehicles = useMemo(() => response?.data ?? [], [response?.data]);
@@ -211,6 +213,42 @@ function VehicleLogsPage() {
 
     return result;
   }, [paginatedVehicles]);
+  const availableCameras = useMemo(() => {
+    const set = new Set<string>();
+    for (const g of groupedVehicles) {
+      const cam = g.events[0]?.kamera_nama;
+      if (cam) set.add(cam);
+    }
+    return Array.from(set).sort();
+  }, [groupedVehicles]);
+
+  const visibleGroups = useMemo(() => {
+    if (filterKamera === "all") return groupedVehicles;
+    return groupedVehicles.filter((g) =>
+      g.events.some((e) => (e.kamera_nama || "") === filterKamera),
+    );
+  }, [groupedVehicles, filterKamera]);
+
+  const pageStats = useMemo(() => {
+    let cycles = 0;
+    let loading = 0;
+    let unloading = 0;
+    let review = 0;
+    for (const g of visibleGroups) {
+      if (g.events.length >= 2) cycles += 1;
+      const first = g.events[0];
+      const isTruk =
+        (first?.jenis_kendaraan || "").includes("Truk") || first?.jenis_kendaraan === "Pickup";
+      if (!isTruk) continue;
+      const akt = classifyAktivitasFromEvents(g.events);
+      if (!akt) continue;
+      if (akt.tone === "loading") loading += 1;
+      else if (akt.tone === "unloading") unloading += 1;
+      else review += 1;
+    }
+    return { total: visibleGroups.length, cycles, loading, unloading, review };
+  }, [visibleGroups]);
+
   const totalPages = response?.totalPages || 1;
   const totalItems = response?.total || 0;
 
@@ -228,7 +266,7 @@ function VehicleLogsPage() {
       queryClient.invalidateQueries({ queryKey: ["vehicle_log"] });
       setSelectedVehicle((prev) => (prev ? { ...prev, is_false_positive: value } : prev));
       toast.success(
-        value ? "Ditandai ebagai deteksi salah (false positive)." : "Tanda false positive dihapus.",
+        value ? "Ditandai sebagai deteksi salah (false positive)." : "Tanda false positive dihapus.",
       );
     },
     onError: (err: Error) => toast.error(`Gagal: ${err.message}`),
@@ -288,16 +326,93 @@ function VehicleLogsPage() {
       </header>
 
       <section className="mx-auto max-w-[1680px] px-6 py-6">
-        <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          {/* 1. Teks Deskripsi */}
-          <p className="shrink-0 font-mono text-sm text-[#64748b] dark:text-[#94a3b8]">
-            Riwayat lengkap kendaraan yang terdeteksi CCTV.
-          </p>
+        {/* Ringkasan Cepat + Toolbar Filter */}
+        <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-xl border border-[#e2e8f0] dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] px-4 py-3">
+            <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Entri Tampil
+            </p>
+            <p className="mt-1 text-xl font-bold font-space text-slate-900 dark:text-slate-100">
+              {pageStats.total}{" "}
+              <span className="text-xs font-mono font-normal text-slate-400">
+                ({pageStats.cycles} siklus)
+              </span>
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#e2e8f0] dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] px-4 py-3">
+            <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Loading
+            </p>
+            <p className="mt-1 text-xl font-bold font-space text-orange-600 dark:text-orange-400">
+              {pageStats.loading}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#e2e8f0] dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] px-4 py-3">
+            <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Unloading
+            </p>
+            <p className="mt-1 text-xl font-bold font-space text-emerald-600 dark:text-emerald-400">
+              {pageStats.unloading}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#e2e8f0] dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] px-4 py-3">
+            <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Perlu Review
+            </p>
+            <p className="mt-1 text-xl font-bold font-space text-amber-600 dark:text-amber-400">
+              {pageStats.review}
+            </p>
+          </div>
+        </div>
 
-          {/* 2. Group Tombol Filter (Pakai flex-nowrap agar DIPAKSA sejajar 1 baris) */}
-          <div className="flex flex-nowrap items-center gap-2">
+        <div className="mb-5 flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-xs text-[#64748b] dark:text-[#94a3b8]">
+              Filter Kamera:
+            </span>
+            <button
+              type="button"
+              onClick={() => setFilterKamera("all")}
+              className={`rounded-full border px-3 py-1 text-xs font-mono transition-colors ${
+                filterKamera === "all"
+                  ? "border-indigo-600 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-300"
+                  : "border-[#e2e8f0] bg-white text-slate-600 hover:bg-slate-50 dark:border-[#2e2e25] dark:bg-[#1a1a14] dark:text-slate-400"
+              }`}
+            >
+              Semua
+            </button>
+            {availableCameras.map((cam) => (
+              <button
+                key={cam}
+                type="button"
+                onClick={() => setFilterKamera(cam)}
+                className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-mono transition-colors ${
+                  filterKamera === cam
+                    ? "border-indigo-600 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-300"
+                    : "border-[#e2e8f0] bg-white text-slate-600 hover:bg-slate-50 dark:border-[#2e2e25] dark:bg-[#1a1a14] dark:text-slate-400"
+                }`}
+              >
+                <Camera className="h-3 w-3" /> {cam}
+              </button>
+            ))}
+          </div>
+
+          {/* Group Tombol Filter */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Search Plat / ID */}
+            <div className="relative w-44 sm:w-52">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Cari plat / ID..."
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-700 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-[#2e2e25] dark:bg-[#13130e] dark:text-slate-200"
+              />
+            </div>
+
             {/* Filter Tanggal */}
-            <div className="shrink">
+            <div>
               <DateRangeFilter
                 startDate={startDate}
                 endDate={endDate}
@@ -440,17 +555,18 @@ function VehicleLogsPage() {
             </div>
 
             {/* Tombol Reset */}
-            {(filterJenis !== "all" || startDate || endDate || searchInput) && (
+            {(filterJenis !== "all" || filterKamera !== "all" || startDate || endDate || searchInput) && (
               <button
                 type="button"
                 onClick={() => {
                   setFilterJenis("all");
+                  setFilterKamera("all");
                   setStartDate("");
                   setEndDate("");
                   setSearchInput("");
                   setPage(1);
                 }}
-                className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 text-sm font-medium text-[#64748b] transition-colors hover:bg-[#f1f5f9] dark:border-[#2e2e25] dark:bg-[#1a1a14] dark:text-[#94a3b8] dark:hover:bg-[#13130e]"
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 text-sm font-medium text-[#64748b] transition-colors hover:bg-[#f1f5f9] dark:border-[#2e2e25] dark:bg-[#1a1a14] dark:text-[#94a3b8] dark:hover:bg-[#13130e]"
               >
                 <RotateCcw className="h-3.5 w-3.5" /> Reset
               </button>
@@ -459,16 +575,14 @@ function VehicleLogsPage() {
         </div>
 
         {isLoading && (
-          <div className="overflow-hidden rounded-lg border border-[#e2e8f0] dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] shadow-sm">
-            <table className="w-full min-w-[860px] border-collapse text-sm">
+          <div className="overflow-hidden rounded-xl border border-[#e2e8f0] dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] shadow-sm">
+            <table className="w-full border-collapse text-sm">
               <thead>
                 <tr className="border-b border-[#e2e8f0] dark:border-[#2e2e25] bg-[#f8fafc] dark:bg-[#161610] text-left text-[11px] font-semibold uppercase tracking-wide text-[#64748b] dark:text-[#94a3b8]">
-                  <th className="px-4 py-3">Jenis Kendaraan</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Plat Nomor</th>
-                  <th className="px-4 py-3">Kamera</th>
-                  <th className="px-4 py-3">Waktu</th>
-                  <th className="px-4 py-3 text-right">Foto</th>
+                  <th className="px-4 py-3">Kendaraan & Aktivitas</th>
+                  <th className="px-4 py-3">Linimasa</th>
+                  <th className="px-4 py-3">Kamera & Info</th>
+                  <th className="px-4 py-3 text-right">Bukti Foto</th>
                 </tr>
               </thead>
               <tbody>
@@ -478,22 +592,16 @@ function VehicleLogsPage() {
                     className="animate-pulse border-b border-[#e2e8f0] dark:border-[#2e2e25] last:border-0"
                   >
                     <td className="px-4 py-3">
-                      <div className="h-3 w-24 rounded bg-[#f1f5f9] dark:bg-[#13130e]" />
+                      <div className="h-4 w-32 rounded bg-[#f1f5f9] dark:bg-[#13130e]" />
                     </td>
                     <td className="px-4 py-3">
-                      <div className="h-3 w-16 rounded bg-[#f1f5f9] dark:bg-[#13130e]" />
+                      <div className="h-4 w-36 rounded bg-[#f1f5f9] dark:bg-[#13130e]" />
                     </td>
                     <td className="px-4 py-3">
-                      <div className="h-3 w-20 rounded bg-[#f1f5f9] dark:bg-[#13130e]" />
+                      <div className="h-4 w-28 rounded bg-[#f1f5f9] dark:bg-[#13130e]" />
                     </td>
                     <td className="px-4 py-3">
-                      <div className="h-3 w-16 rounded bg-[#f1f5f9] dark:bg-[#13130e]" />
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="h-3 w-24 rounded bg-[#f1f5f9] dark:bg-[#13130e]" />
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="ml-auto h-14 w-20 rounded bg-[#f1f5f9] dark:bg-[#13130e]" />
+                      <div className="ml-auto h-14 w-36 rounded bg-[#f1f5f9] dark:bg-[#13130e]" />
                     </td>
                   </tr>
                 ))}
@@ -503,39 +611,151 @@ function VehicleLogsPage() {
         )}
 
         {isError && (
-          <p className="rounded-md border p-6 text-sm bg-red-50 dark:bg-[#450a0a] border-red-200 dark:border-[#7f1d1d] text-red-600 dark:text-[#fca5a5]">
+          <p className="rounded-xl border p-6 text-sm bg-red-50 dark:bg-[#450a0a] border-red-200 dark:border-[#7f1d1d] text-red-600 dark:text-[#fca5a5]">
             Gagal memuat data.
           </p>
         )}
 
-        {!isLoading && !isError && groupedVehicles.length === 0 && (
-          <div className="flex w-full flex-col items-center justify-center rounded-lg border border-dashed bg-white dark:bg-[#1a1a14] border-[#e2e8f0] dark:border-[#2e2e25] p-16 text-center shadow-sm">
+        {!isLoading && !isError && visibleGroups.length === 0 && (
+          <div className="flex w-full flex-col items-center justify-center rounded-xl border border-dashed bg-white dark:bg-[#1a1a14] border-[#e2e8f0] dark:border-[#2e2e25] p-16 text-center shadow-sm">
             <Car className="mb-4 h-14 w-14 text-[#94a3b8]" strokeWidth={1.5} />
             <h3 className="text-base font-semibold font-space text-[#0f172a] dark:text-[#e2e8f0]">
               Belum Ada Data Kendaraan
             </h3>
             <p className="mt-1.5 max-w-md text-sm text-[#64748b] dark:text-[#94a3b8] font-mono">
-              Sistem deteksi CCTV belum mencatat log kendaraan.
+              Sistem deteksi CCTV belum mencatat log kendaraan pada filter ini.
             </p>
           </div>
         )}
 
-        {!isLoading && !isError && groupedVehicles.length > 0 && (
+        {!isLoading && !isError && visibleGroups.length > 0 && (
           <>
-            <div className="overflow-x-auto rounded-lg border border-[#e2e8f0] dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] shadow-sm">
-              <table className="w-full min-w-[860px] border-collapse text-sm">
+            {/* Mobile Card List */}
+            <div className="space-y-3 md:hidden">
+              {visibleGroups.map((group) => {
+                if (group.events.length >= 2) {
+                  const masuk =
+                    group.events.find((e) => e.jenis_kejadian === "MASUK") || group.events[0];
+                  const keluar =
+                    group.events.find(
+                      (e) => e.jenis_kejadian === "SIKLUS_SELESAI" || e.jenis_kejadian === "KELUAR",
+                    ) || group.events[group.events.length - 1];
+                  const durasiMs =
+                    new Date(keluar.timestamp).getTime() - new Date(masuk.timestamp).getTime();
+                  const durasiMenit = Math.max(0, Math.round(durasiMs / 60000));
+                  const durasiText =
+                    durasiMenit >= 60
+                      ? `${Math.floor(durasiMenit / 60)}j ${durasiMenit % 60}m`
+                      : `${durasiMenit} mnt`;
+                  const isTrukGroup =
+                    masuk.jenis_kendaraan.includes("Truk") || masuk.jenis_kendaraan === "Pickup";
+                  const muatanEvents = group.events
+                    .filter((e) => e.status_muatan && e.status_muatan.trim() !== "")
+                    .sort(
+                      (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
+                    );
+                  const muatanProcess =
+                    (isTrukGroup ? classifyAktivitasFromEvents(group.events) : null) ??
+                    (isTrukGroup && muatanEvents.length >= 1
+                      ? classifyMuatanProcess(
+                          muatanEvents[0].status_muatan,
+                          muatanEvents[muatanEvents.length - 1].status_muatan,
+                        )
+                      : null);
+
+                  return (
+                    <div
+                      key={group.key}
+                      onClick={() => setHistoryVehicleId(group.key)}
+                      className="cursor-pointer rounded-xl border border-[#e2e8f0] dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] p-4 shadow-sm space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 capitalize">
+                            {masuk.jenis_kendaraan}
+                          </p>
+                          <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                            {masuk.kamera_nama || "–"} · {durasiText}
+                          </p>
+                        </div>
+                        {muatanProcess && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              muatanProcess.tone === "loading"
+                                ? "bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-400"
+                                : muatanProcess.tone === "unloading"
+                                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400"
+                                  : "bg-slate-100 text-slate-600 dark:bg-[#13130e] dark:text-slate-400"
+                            }`}
+                          >
+                            {muatanProcess.label}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex gap-2">
+                        <div className="relative h-20 flex-1 overflow-hidden rounded-lg border border-slate-200 dark:border-[#2e2e25]">
+                          <img
+                            src={`data:image/jpeg;base64,${masuk.gambar_base64}`}
+                            alt="Masuk"
+                            className="h-full w-full object-cover"
+                          />
+                          <span className="absolute top-1.5 left-1.5 rounded bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-mono font-bold text-white">
+                            IN · {formatShortDate(masuk.timestamp)}
+                          </span>
+                        </div>
+                        <div className="relative h-20 flex-1 overflow-hidden rounded-lg border border-slate-200 dark:border-[#2e2e25]">
+                          <img
+                            src={`data:image/jpeg;base64,${keluar.gambar_base64}`}
+                            alt="Keluar"
+                            className="h-full w-full object-cover"
+                          />
+                          <span className="absolute top-1.5 left-1.5 rounded bg-orange-600/90 px-1.5 py-0.5 text-[10px] font-mono font-bold text-white">
+                            OUT · {formatShortDate(keluar.timestamp)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const v = group.events[0];
+                return (
+                  <div
+                    key={v.id}
+                    onClick={() => setSelectedVehicle(v)}
+                    className="flex cursor-pointer items-center gap-3 rounded-xl border border-[#e2e8f0] dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] p-3.5 shadow-sm"
+                  >
+                    <img
+                      src={`data:image/jpeg;base64,${v.gambar_base64}`}
+                      alt={v.jenis_kendaraan}
+                      className="h-16 w-24 shrink-0 rounded-lg object-cover border border-slate-200 dark:border-[#2e2e25]"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 capitalize">
+                        {v.jenis_kendaraan}
+                      </p>
+                      <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                        {v.kamera_nama || "–"} · {formatShortDate(v.timestamp)}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto rounded-xl border border-[#e2e8f0] dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] shadow-sm">
+              <table className="w-full min-w-[780px] border-collapse text-sm">
                 <thead>
                   <tr className="border-b border-[#e2e8f0] dark:border-[#2e2e25] bg-[#f8fafc] dark:bg-[#161610] text-left text-[11px] font-semibold uppercase tracking-wide text-[#64748b] dark:text-[#94a3b8]">
-                    <th className="px-4 py-3">Jenis Kendaraan</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Plat Nomor</th>
-                    <th className="px-4 py-3">Kamera</th>
-                    <th className="px-4 py-3">Waktu</th>
-                    <th className="px-4 py-3 text-right">Foto</th>
+                    <th className="px-4 py-3">Kendaraan & Aktivitas</th>
+                    <th className="px-4 py-3">Linimasa (Masuk → Keluar)</th>
+                    <th className="px-4 py-3">Kamera & Info</th>
+                    <th className="px-4 py-3 text-right">Bukti Foto</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {groupedVehicles.map((group) => {
+                  {visibleGroups.map((group) => {
                     if (group.events.length >= 2) {
                       const masuk =
                         group.events.find((e) => e.jenis_kejadian === "MASUK") || group.events[0];
@@ -551,7 +771,7 @@ function VehicleLogsPage() {
                       const durasiText =
                         durasiMenit >= 60
                           ? `${Math.floor(durasiMenit / 60)}j ${durasiMenit % 60}m`
-                          : `${durasiMenit} menit`;
+                          : `${durasiMenit} mnt`;
 
                       const platNomor = masuk.plat_nomor || keluar.plat_nomor;
 
@@ -564,8 +784,6 @@ function VehicleLogsPage() {
                           (a, b) =>
                             new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
                         );
-                      // [AKTIVITAS] status_aktivitas dari activity_estimator diutamakan; data lama (tanpa status_aktivitas)
-                      // tetap memakai klasifikasi lama dari status_muatan.
                       const muatanProcess =
                         (isTrukGroup ? classifyAktivitasFromEvents(group.events) : null) ??
                         (isTrukGroup && muatanEvents.length >= 1
@@ -581,86 +799,100 @@ function VehicleLogsPage() {
                           className="cursor-pointer border-b border-[#e2e8f0] dark:border-[#2e2e25] last:border-0 transition-colors hover:bg-[#f8fafc] dark:hover:bg-[#161610]"
                           onClick={() => setHistoryVehicleId(group.key)}
                         >
-                          <td className="px-4 py-3 align-middle">
-                            <span className="text-sm font-medium text-[#0f172a] dark:text-[#e2e8f0] capitalize">
-                              {masuk.jenis_kendaraan}
-                            </span>
-                            <div className="mt-1 flex items-center gap-1 text-[11px] text-[#64748b] dark:text-[#94a3b8]">
-                              <History className="h-3 w-3" /> Siklus lengkap · {durasiText}
-                            </div>
-                            {muatanProcess && (
-                              <div
-                                className={`mt-1 flex items-center gap-1 text-[11px] font-medium ${
-                                  muatanProcess.tone === "loading"
-                                    ? "text-orange-700 dark:text-orange-400"
-                                    : muatanProcess.tone === "unloading"
-                                      ? "text-emerald-700 dark:text-emerald-400"
-                                      : "text-[#64748b] dark:text-[#94a3b8]"
-                                }`}
-                              >
-                                <Box className="h-3 w-3" /> {muatanProcess.label}
+                          <td className="px-4 py-3.5 align-middle">
+                            <div className="flex items-start gap-3">
+                              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700 dark:bg-[#22221a] dark:text-slate-300">
+                                {isTrukGroup ? (
+                                  <Truck className="h-4 w-4 text-orange-500" />
+                                ) : (
+                                  <Car className="h-4 w-4 text-blue-500" />
+                                )}
                               </div>
-                            )}
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-semibold text-[#0f172a] dark:text-[#e2e8f0] capitalize">
+                                    {masuk.jenis_kendaraan}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono text-slate-600 dark:bg-[#22221a] dark:text-slate-300">
+                                    <Clock className="h-2.5 w-2.5" /> {durasiText}
+                                  </span>
+                                </div>
+                                {muatanProcess && (
+                                  <span
+                                    className={`mt-1.5 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                                      muatanProcess.tone === "loading"
+                                        ? "border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-900/50 dark:bg-orange-950/35 dark:text-orange-400"
+                                        : muatanProcess.tone === "unloading"
+                                          ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/35 dark:text-emerald-400"
+                                          : "border-amber-200 bg-amber-50/70 text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/25 dark:text-amber-300"
+                                    }`}
+                                  >
+                                    <Box className="h-3 w-3" /> {muatanProcess.label}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </td>
-                          <td className="px-4 py-3 align-middle">
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-1.5 text-xs">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                                <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                          <td className="px-4 py-3.5 align-middle">
+                            <div className="space-y-1.5 font-mono text-xs">
+                              <div className="flex items-center gap-2">
+                                <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+                                <span className="w-12 font-semibold text-emerald-700 dark:text-emerald-400">
                                   Masuk
                                 </span>
-                                <span className="text-[#64748b] dark:text-[#94a3b8]">
+                                <span className="text-[#475569] dark:text-[#cbd5e1]">
                                   {formatShortDate(masuk.timestamp)}
                                 </span>
                               </div>
-                              <div className="flex items-center gap-1.5 text-xs">
-                                <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0" />
-                                <span className="font-medium text-orange-700 dark:text-orange-400">
+                              <div className="flex items-center gap-2">
+                                <span className="h-2 w-2 rounded-full bg-orange-500 shrink-0" />
+                                <span className="w-12 font-semibold text-orange-700 dark:text-orange-400">
                                   Keluar
                                 </span>
-                                <span className="text-[#64748b] dark:text-[#94a3b8]">
+                                <span className="text-[#475569] dark:text-[#cbd5e1]">
                                   {formatShortDate(keluar.timestamp)}
                                 </span>
                               </div>
                             </div>
                           </td>
-                          <td className="px-4 py-3 align-middle">
-                            {platNomor ? (
-                              <span className="text-sm font-medium text-[#0f172a] dark:text-[#e2e8f0]">
-                                {platNomor}
+                          <td className="px-4 py-3.5 align-middle">
+                            <div className="flex flex-col items-start gap-1.5">
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700 dark:border-[#2e2e25] dark:bg-[#13130e] dark:text-slate-300">
+                                <MapPin className="h-3 w-3 text-indigo-500" />
+                                {masuk.kamera_nama || "–"}
                               </span>
-                            ) : (
-                              <span className="text-sm text-[#94a3b8] dark:text-[#64748b]">–</span>
-                            )}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {platNomor && (
+                                  <span className="rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-mono font-semibold text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">
+                                    {platNomor}
+                                  </span>
+                                )}
+                                <ConfidenceBadge confidence={Number(keluar.confidence || masuk.confidence)} />
+                              </div>
+                            </div>
                           </td>
-                          <td className="px-4 py-3 align-middle text-sm text-[#64748b] dark:text-[#94a3b8]">
-                            {masuk.kamera_nama || "–"}
-                          </td>
-                          <td className="px-4 py-3 align-middle text-sm text-[#64748b] dark:text-[#94a3b8]">
-                            {formatShortDate(masuk.timestamp)}
-                          </td>
-                          <td className="px-4 py-3 align-middle">
-                            <div className="ml-auto flex w-fit gap-1">
-                              <div className="group relative h-14 w-20 overflow-hidden rounded border border-[#e2e8f0] dark:border-[#2e2e25] bg-[#f1f5f9] dark:bg-[#13130e]">
+                          <td className="px-4 py-3.5 align-middle">
+                            <div className="ml-auto flex w-fit gap-1.5">
+                              <div className="group relative h-14 w-20 overflow-hidden rounded-lg border border-[#e2e8f0] dark:border-[#2e2e25] bg-[#f1f5f9] dark:bg-[#13130e]">
                                 <img
                                   src={`data:image/jpeg;base64,${masuk.gambar_base64}`}
                                   alt={`Kendaraan ${masuk.jenis_kendaraan} - Masuk`}
                                   loading="lazy"
-                                  className="h-full w-full object-cover"
+                                  className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                                 />
-                                <span className="absolute bottom-0 left-0 right-0 bg-emerald-600/90 px-1 py-0.5 text-center text-[10px] font-bold leading-tight text-white">
-                                  MASUK
+                                <span className="absolute top-1 left-1 rounded bg-emerald-600/90 px-1 py-0.5 text-[9px] font-mono font-bold leading-none text-white">
+                                  IN
                                 </span>
                               </div>
-                              <div className="group relative h-14 w-20 overflow-hidden rounded border border-[#e2e8f0] dark:border-[#2e2e25] bg-[#f1f5f9] dark:bg-[#13130e]">
+                              <div className="group relative h-14 w-20 overflow-hidden rounded-lg border border-[#e2e8f0] dark:border-[#2e2e25] bg-[#f1f5f9] dark:bg-[#13130e]">
                                 <img
                                   src={`data:image/jpeg;base64,${keluar.gambar_base64}`}
                                   alt={`Kendaraan ${keluar.jenis_kendaraan} - Keluar`}
                                   loading="lazy"
-                                  className="h-full w-full object-cover"
+                                  className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                                 />
-                                <span className="absolute bottom-0 left-0 right-0 bg-orange-600/90 px-1 py-0.5 text-center text-[10px] font-bold leading-tight text-white">
-                                  KELUAR
+                                <span className="absolute top-1 left-1 rounded bg-orange-600/90 px-1 py-0.5 text-[9px] font-mono font-bold leading-none text-white">
+                                  OUT
                                 </span>
                               </div>
                             </div>
@@ -673,95 +905,92 @@ function VehicleLogsPage() {
                     const isFP = v.is_false_positive === true;
                     const isTruk =
                       v.jenis_kendaraan.includes("Truk") || v.jenis_kendaraan === "Pickup";
-                    const isCam1 = v.kamera_nama === "Loading Kiri";
-                    const hasCargo = v.status_muatan && v.status_muatan.trim() !== "";
 
-                    let statusKejadianBadge = null;
-                    if (v.jenis_kejadian === "MASUK") {
-                      statusKejadianBadge = (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />{" "}
+                    const statusKejadianBadge =
+                      v.jenis_kejadian === "MASUK" ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                          <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
                           Masuk
                         </span>
-                      );
-                    } else if (
-                      v.jenis_kejadian === "SIKLUS_SELESAI" ||
-                      v.jenis_kejadian == "KELUAR"
-                    ) {
-                      statusKejadianBadge = (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-orange-700 dark:text-orange-400">
-                          <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0" />{" "}
+                      ) : v.jenis_kejadian === "SIKLUS_SELESAI" || v.jenis_kejadian === "KELUAR" ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-orange-700 dark:text-orange-400">
+                          <span className="h-2 w-2 rounded-full bg-orange-500 shrink-0" />
                           Keluar
                         </span>
+                      ) : (
+                        <span className="text-xs font-mono text-slate-400">Terdeteksi</span>
                       );
-                    }
 
-                    let muatanBadge = null;
-                    // [AKTIVITAS] badge aktivitas menggantikan badge status muatan
                     const aktivitasV = isTruk ? classifyAktivitas(v.status_aktivitas) : null;
-                    if (aktivitasV) {
-                      const textColor =
-                        aktivitasV.tone === "loading"
-                          ? "text-[#ea580c] dark:text-[#f97316]"
-                          : aktivitasV.tone === "unloading"
-                            ? "text-[#15803d] dark:text-[#34d399]"
-                            : "text-[#64748b] dark:text-[#94a3b8]";
-                      muatanBadge = (
-                        <span
-                          className={`inline-flex items-center gap-1.5 text-xs font-medium ${textColor}`}
-                        >
-                          <Box className="h-3.5 w-3.5" /> {aktivitasV.label}
-                        </span>
-                      );
-                    }
 
                     return (
                       <tr
                         key={v.id}
-                        className={`border-b border-[#e2e8f0] dark:border-[#2e2e25] last:border-0 transition-colors hover:bg-[#f8fafc] dark:hover:bg-[#161610] ${isFP ? "bg-red-50/40 dark:bg-red-900/10" : ""}`}
+                        onClick={() => setSelectedVehicle(v)}
+                        className={`cursor-pointer border-b border-[#e2e8f0] dark:border-[#2e2e25] last:border-0 transition-colors hover:bg-[#f8fafc] dark:hover:bg-[#161610] ${isFP ? "bg-red-50/40 dark:bg-red-900/10" : ""}`}
                       >
-                        <td className="px-4 py-3 align-middle">
-                          <span className="text-sm font-medium text-[#0f172a] dark:text-[#e2e8f0] capitalize">
-                            {v.jenis_kendaraan}
-                          </span>
-                          {isFP && (
-                            <span className="ml-2 text-[11px] font-medium text-red-600 dark:text-red-400">
-                              (kemungkinan salah deteksi)
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 align-middle">
-                          {/* [AKTIVITAS] badge kejadian dan badge aktivitas ditampilkan bersama */}
-                          <div className="flex flex-col items-start gap-1">
-                            {statusKejadianBadge ||
-                              (!muatanBadge && (
-                                <span className="text-sm text-[#94a3b8] dark:text-[#64748b]">
-                                  –
+                        <td className="px-4 py-3.5 align-middle">
+                          <div className="flex items-start gap-3">
+                            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700 dark:bg-[#22221a] dark:text-slate-300">
+                              {isTruk ? (
+                                <Truck className="h-4 w-4 text-orange-500" />
+                              ) : (
+                                <Car className="h-4 w-4 text-blue-500" />
+                              )}
+                            </div>
+                            <div>
+                              <span className="text-sm font-semibold text-[#0f172a] dark:text-[#e2e8f0] capitalize">
+                                {v.jenis_kendaraan}
+                              </span>
+                              {isFP && (
+                                <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 dark:bg-red-900/40 dark:text-red-300">
+                                  False Positive
                                 </span>
-                              ))}
-                            {muatanBadge}
+                              )}
+                              {aktivitasV && (
+                                <div className="mt-1">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                                      aktivitasV.tone === "loading"
+                                        ? "border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-900/50 dark:bg-orange-950/35 dark:text-orange-400"
+                                        : aktivitasV.tone === "unloading"
+                                          ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/35 dark:text-emerald-400"
+                                          : "border-slate-200 bg-slate-100 text-slate-600 dark:border-[#2e2e25] dark:bg-[#13130e] dark:text-slate-400"
+                                    }`}
+                                  >
+                                    <Box className="h-3 w-3" /> {aktivitasV.label}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3 align-middle">
-                          {v.plat_nomor ? (
-                            <span className="text-sm font-medium text-[#0f172a] dark:text-[#e2e8f0]">
-                              {v.plat_nomor}
+                        <td className="px-4 py-3.5 align-middle">
+                          <div className="flex flex-col gap-1">
+                            {statusKejadianBadge}
+                            <span className="font-mono text-xs text-[#64748b] dark:text-[#94a3b8]">
+                              {formatShortDate(v.timestamp)}
                             </span>
-                          ) : (
-                            <span className="text-sm text-[#94a3b8] dark:text-[#64748b]">–</span>
-                          )}
+                          </div>
                         </td>
-                        <td className="px-4 py-3 align-middle text-sm text-[#64748b] dark:text-[#94a3b8]">
-                          {v.kamera_nama || "–"}
+                        <td className="px-4 py-3.5 align-middle">
+                          <div className="flex flex-col items-start gap-1.5">
+                            <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700 dark:border-[#2e2e25] dark:bg-[#13130e] dark:text-slate-300">
+                              <MapPin className="h-3 w-3 text-indigo-500" />
+                              {v.kamera_nama || "–"}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {v.plat_nomor && (
+                                <span className="rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-mono font-semibold text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">
+                                  {v.plat_nomor}
+                                </span>
+                              )}
+                              <ConfidenceBadge confidence={Number(v.confidence)} />
+                            </div>
+                          </div>
                         </td>
-                        <td className="px-4 py-3 align-middle text-sm text-[#64748b] dark:text-[#94a3b8]">
-                          {formatShortDate(v.timestamp)}
-                        </td>
-                        <td className="px-4 py-3 align-middle">
-                          <div
-                            className="group relative ml-auto h-14 w-20 cursor-pointer overflow-hidden rounded border border-[#e2e8f0] dark:border-[#2e2e25] bg-[#f1f5f9] dark:bg-[#13130e]"
-                            onClick={() => setSelectedVehicle(v)}
-                          >
+                        <td className="px-4 py-3.5 align-middle">
+                          <div className="group relative ml-auto h-14 w-20 overflow-hidden rounded-lg border border-[#e2e8f0] dark:border-[#2e2e25] bg-[#f1f5f9] dark:bg-[#13130e]">
                             <img
                               src={`data:image/jpeg;base64,${v.gambar_base64}`}
                               alt={`Kendaraan ${v.jenis_kendaraan}`}
@@ -885,87 +1114,73 @@ function VehicleLogsPage() {
                   })()}
               </div>
 
-              {/* AUTO-GENERATED PARAGRAPH */}
-              <div className="mb-4 text-sm leading-relaxed text-[#334155] dark:text-[#cbd5e1] font-sans border-b border-[#e2e8f0] dark:border-[#2e2e25] pb-4">
-                {generateAutoDescription(selectedVehicle)}
-              </div>
-              <div className="space-y-3 pt-2 border-t border-[#e2e8f0] dark:border-[#2e2e25]">
-                <div className="flex items-start gap-3">
-                  <Calendar className="h-5 w-5 text-[#64748b] dark:text-[#94a3b8] mt-0.5" />
-                  <div>
-                    <p className="text-xs text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
-                      Waktu Kejadian
-                    </p>
-                    <p className="text-sm font-medium">
-                      {formatShortDate(selectedVehicle.timestamp)}
-                    </p>
-                  </div>
+              {/* METADATA TERSTRUKTUR */}
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#e2e8f0] dark:border-[#2e2e25]">
+                <div className="rounded-lg border border-slate-200/80 dark:border-[#26261e] bg-slate-50/70 dark:bg-[#13130e]/70 p-2.5">
+                  <p className="flex items-center gap-1.5 text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
+                    <Calendar className="h-3 w-3" /> Waktu
+                  </p>
+                  <p className="mt-1 text-xs font-semibold font-mono text-slate-900 dark:text-slate-100">
+                    {formatShortDate(selectedVehicle.timestamp)}
+                  </p>
                 </div>
-                <div className="flex items-start gap-3">
-                  <MapPin className="h-5 w-5 text-[#64748b] dark:text-[#94a3b8] mt-0.5" />
-                  <div>
-                    <p className="text-xs text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
-                      Lokasi Kamera
-                    </p>
-                    <p className="text-sm font-medium">
-                      {selectedVehicle.kamera_nama || "Tidak tersedia"}
-                    </p>
-                  </div>
+                <div className="rounded-lg border border-slate-200/80 dark:border-[#26261e] bg-slate-50/70 dark:bg-[#13130e]/70 p-2.5">
+                  <p className="flex items-center gap-1.5 text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
+                    <MapPin className="h-3 w-3" /> Kamera
+                  </p>
+                  <p className="mt-1 text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {selectedVehicle.kamera_nama || "Tidak tersedia"}
+                  </p>
                 </div>
-                <div className="flex items-start gap-3">
-                  <Flag className="h-5 w-5 text-[#64748b] dark:text-[#94a3b8] mt-0.5" />
-                  <div>
-                    <p className="text-xs text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
-                      Plat Nomor
-                    </p>
-                    {selectedVehicle.plat_nomor ? (
-                      <>
-                        <p className="text-sm font-semibold font-mono plate-number">
-                          {selectedVehicle.plat_nomor}
-                        </p>
-                        {Number(selectedVehicle.plat_confidence) > 0 && (
-                          <p className="text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono mt-0.5">
-                            Akurasi: {Math.round((selectedVehicle.plat_confidence ?? 0) * 100)}%
-                          </p>
-                        )}
-                      </>
-                    ) : (
-                      <p className="text-sm font-medium text-[#64748b] dark:text-[#94a3b8]">
-                        Tidak terdeteksi
+                <div className="rounded-lg border border-slate-200/80 dark:border-[#26261e] bg-slate-50/70 dark:bg-[#13130e]/70 p-2.5">
+                  <p className="flex items-center gap-1.5 text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
+                    <Flag className="h-3 w-3" /> Plat Nomor
+                  </p>
+                  {selectedVehicle.plat_nomor ? (
+                    <div className="mt-1">
+                      <p className="text-xs font-semibold font-mono plate-number text-slate-900 dark:text-slate-100">
+                        {selectedVehicle.plat_nomor}
                       </p>
-                    )}
-                  </div>
+                      {Number(selectedVehicle.plat_confidence) > 0 && (
+                        <p className="text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono">
+                          {Math.round((selectedVehicle.plat_confidence ?? 0) * 100)}%
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-xs font-medium text-[#64748b] dark:text-[#94a3b8]">-</p>
+                  )}
                 </div>
-                <div className="flex items-start gap-3">
-                  <BarChart3 className="h-5 w-5 text-[#64748b] dark:text-[#94a3b8] mt-0.5" />
-                  <div>
-                    <p className="text-xs text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
-                      ID Database
-                    </p>
-                    <p className="text-sm font-medium font-mono">#{selectedVehicle.id}</p>
-                  </div>
+                <div className="rounded-lg border border-slate-200/80 dark:border-[#26261e] bg-slate-50/70 dark:bg-[#13130e]/70 p-2.5">
+                  <p className="flex items-center gap-1.5 text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
+                    <BarChart3 className="h-3 w-3" /> ID Log
+                  </p>
+                  <p className="mt-1 text-xs font-semibold font-mono text-slate-900 dark:text-slate-100">
+                    #{selectedVehicle.id}
+                  </p>
                 </div>
-                <div className="flex items-start gap-3">
-                  <Box className="h-5 w-5 text-[#64748b] dark:text-[#94a3b8] mt-0.5" />
-                  <div>
-                    <p className="text-xs text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
-                      Bounding Box (BBox)
-                    </p>
-                    <p className="text-sm font-medium font-mono">
-                      {(() => {
-                        const hasBBox =
-                          selectedVehicle.bbox_x1 > 0 ||
-                          selectedVehicle.bbox_y1 > 0 ||
-                          selectedVehicle.bbox_x2 > 0 ||
-                          selectedVehicle.bbox_y2 > 0;
-                        return hasBBox
-                          ? `(${selectedVehicle.bbox_x1}, ${selectedVehicle.bbox_y1}) → (${selectedVehicle.bbox_x2}, ${selectedVehicle.bbox_y2})`
-                          : "Tidak tersedia";
-                      })()}
-                    </p>
-                  </div>
+                <div className="col-span-2 rounded-lg border border-slate-200/80 dark:border-[#26261e] bg-slate-50/70 dark:bg-[#13130e]/70 p-2.5">
+                  <p className="flex items-center gap-1.5 text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
+                    <Box className="h-3 w-3" /> Bounding Box
+                  </p>
+                  <p className="mt-1 text-xs font-medium font-mono text-slate-700 dark:text-slate-300">
+                    {(() => {
+                      const hasBBox =
+                        selectedVehicle.bbox_x1 > 0 ||
+                        selectedVehicle.bbox_y1 > 0 ||
+                        selectedVehicle.bbox_x2 > 0 ||
+                        selectedVehicle.bbox_y2 > 0;
+                      return hasBBox
+                        ? `(${selectedVehicle.bbox_x1}, ${selectedVehicle.bbox_y1}) → (${selectedVehicle.bbox_x2}, ${selectedVehicle.bbox_y2})`
+                        : "Tidak tersedia";
+                    })()}
+                  </p>
                 </div>
               </div>
+
+              <p className="rounded-lg border border-slate-200/60 dark:border-[#26261e] bg-slate-50/40 dark:bg-[#13130e]/40 px-3 py-2 text-xs leading-relaxed text-[#64748b] dark:text-[#94a3b8]">
+                {generateAutoDescription(selectedVehicle)}
+              </p>
               <div className="pt-3 border-t border-[#e2e8f0] dark:border-[#2e2e25] flex flex-col gap-2">
                 {selectedVehicle.vehicle_id && (
                   <button

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { CameraOff, ChevronLeft, ChevronRight, Clock, AlertCircle, RotateCcw } from "lucide-react";
+import { Camera, CameraOff, CheckCircle2, ChevronLeft, ChevronRight, Clock, AlertCircle, RotateCcw, Activity } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api-config";
 import { useState } from "react";
 import { formatDateTime } from "@/lib/evidence";
@@ -136,6 +136,17 @@ function CamerasPage() {
     },
   });
   const uptimeRows = uptimeResponse?.data || [];
+  const totalMonitored = uptimeRows.length;
+  const offlineCountNow = uptimeRows.filter((r) => r.current_status === "OFFLINE").length;
+  const onlineCountNow = Math.max(0, totalMonitored - offlineCountNow);
+  const avgUptimePercent =
+    totalMonitored > 0
+      ? Math.round(
+          (uptimeRows.reduce((acc, r) => acc + (Number(r.uptime_percent) || 0), 0) /
+            totalMonitored) *
+            10,
+        ) / 10
+      : 100;
 
   const paginated = response?.data || [];
   const totalPages = response?.totalPages || 1;
@@ -248,6 +259,84 @@ function CamerasPage() {
                 <RotateCcw className="h-3.5 w-3.5" /> Reset
               </button>
             )}
+          </div>
+        </div>
+
+        {/* Ringkasan Kesehatan Kamera */}
+        <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div
+            className="rounded-xl border p-4 shadow-sm transition-colors duration-300"
+            style={{ borderColor: t.border, backgroundColor: t.card }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-mono uppercase tracking-wider" style={{ color: t.textMuted }}>
+                Total Kamera
+              </span>
+              <Camera className="h-4 w-4" style={{ color: t.textMuted }} />
+            </div>
+            <p className="mt-2 text-2xl font-bold font-space" style={{ color: t.textMain }}>
+              {isUptimeLoading ? "..." : totalMonitored}
+            </p>
+            <p className="mt-0.5 text-[11px] font-mono" style={{ color: t.textMuted }}>
+              terdaftar di monitor
+            </p>
+          </div>
+          <div
+            className="rounded-xl border p-4 shadow-sm transition-colors duration-300"
+            style={{ borderColor: t.border, backgroundColor: t.card }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-mono uppercase tracking-wider" style={{ color: t.textMuted }}>
+                Online Saat Ini
+              </span>
+              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+            </div>
+            <p className="mt-2 text-2xl font-bold font-space text-emerald-600 dark:text-emerald-400">
+              {isUptimeLoading ? "..." : onlineCountNow}
+            </p>
+            <p className="mt-0.5 text-[11px] font-mono" style={{ color: t.textMuted }}>
+              stream aktif normal
+            </p>
+          </div>
+          <div
+            className="rounded-xl border p-4 shadow-sm transition-colors duration-300"
+            style={{
+              borderColor: offlineCountNow > 0 ? "rgba(239,68,68,0.35)" : t.border,
+              backgroundColor: t.card,
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-mono uppercase tracking-wider" style={{ color: t.textMuted }}>
+                Offline Saat Ini
+              </span>
+              <CameraOff className="h-4 w-4" style={{ color: offlineCountNow > 0 ? t.dangerText : t.textMuted }} />
+            </div>
+            <p
+              className="mt-2 text-2xl font-bold font-space"
+              style={{ color: offlineCountNow > 0 ? t.dangerText : t.textMain }}
+            >
+              {isUptimeLoading ? "..." : offlineCountNow}
+            </p>
+            <p className="mt-0.5 text-[11px] font-mono" style={{ color: t.textMuted }}>
+              {totalItems} kejadian periode ini
+            </p>
+          </div>
+          <div
+            className="rounded-xl border p-4 shadow-sm transition-colors duration-300"
+            style={{ borderColor: t.border, backgroundColor: t.card }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-mono uppercase tracking-wider" style={{ color: t.textMuted }}>
+                Rata-rata Uptime
+              </span>
+              <Activity className="h-4 w-4 text-indigo-500" />
+            </div>
+            <p className="mt-2 text-2xl font-bold font-space" style={{ color: t.textMain }}>
+              {isUptimeLoading ? "..." : `${avgUptimePercent}%`}
+            </p>
+            <p className="mt-0.5 text-[11px] font-mono" style={{ color: t.textMuted }}>
+              {startDate && endDate ? `${startDate} s/d ${endDate}` : "7 hari terakhir"}
+            </p>
           </div>
         </div>
 

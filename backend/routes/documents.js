@@ -411,6 +411,8 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
 // pernah bicara langsung ke n8n: backend yang meneruskan file ke webhook n8n
 // lewat jaringan internal Docker, jadi webhook n8n tidak perlu dibuka ke publik.
 const ALLOWED_UPLOAD_TYPES = ["image/jpeg", "image/png", "application/pdf"];
+// Tipe dokumen = tab Google Sheet tujuan di workflow n8n (nama harus sama persis dengan nama tab)
+const ALLOWED_TIPE = ["Lokal", "Non Lokal"];
 
 router.post("/upload", upload.single("file"), async (req, res) => {
   try {
@@ -471,6 +473,11 @@ router.post("/upload", upload.single("file"), async (req, res) => {
       return res.status(400).json({ error: "Tanggal kedatangan wajib diisi (format YYYY-MM-DD)." });
     }
 
+    const tipe = String(req.body.tipe ?? "").trim();
+    if (!ALLOWED_TIPE.includes(tipe)) {
+      return res.status(400).json({ error: "Tipe wajib dipilih: Lokal atau Non Lokal." });
+    }
+
     const form = new FormData();
     form.append(
       "file",
@@ -486,6 +493,7 @@ router.post("/upload", upload.single("file"), async (req, res) => {
     // Ekspedisi & tanggal kedatangan tidak ada di dokumen PO, jadi dikirim dari form
     if (ekspedisi) form.append("ekspedisi", ekspedisi);
     form.append("tanggal_kedatangan", tanggal);
+    form.append("tipe", tipe); // n8n memakai ini untuk memilih tab sheet: Lokal / Non Lokal
 
     const headers = {};
     if (process.env.N8N_UPLOAD_KEY) headers["x-upload-key"] = process.env.N8N_UPLOAD_KEY;

@@ -22,10 +22,14 @@ import {
   RotateCcw,
   Loader2,
   History,
-  CalendarRange,
   ShipWheel,
   ArrowRight,
   VideoOff,
+  CheckCircle2,
+  AlertTriangle,
+  Activity,
+  Camera,
+  Clock,
 } from "lucide-react";
 import {
   formatDateTime,
@@ -111,6 +115,14 @@ function trackingZoneText(e: TrackingEvent) {
   return e.zone || e.to_zone || e.from_zone || "-";
 }
 type CameraOfflineEvent = { id: number; camera: string; class_name: string; created_at: string };
+type CameraUptimeSummaryRow = {
+  kamera_id?: string;
+  camera: string;
+  current_status: string;
+  raw_status?: string;
+  detail?: string | null;
+  uptime_percent: number;
+};
 type VehicleIntervalRaw = { hour: string; jenis_kendaraan: string; total: number };
 
 type HourlyBin = {
@@ -282,11 +294,12 @@ function Dashboard() {
 
   // Mencegah scroll halaman saat modal terbuka
   useEffect(() => {
-    document.body.style.overflow = selectedVehicle ? "hidden" : "unset";
+    const hasModal = Boolean(selectedVehicle || historyVehicleId);
+    document.body.style.overflow = hasModal ? "hidden" : "unset";
     return () => {
       document.body.style.overflow = "unset";
     };
-  }, [selectedVehicle]);
+  }, [selectedVehicle, historyVehicleId]);
 
   const [filterClass, setFilterClass] = useState("all");
   const [startDate, setStartDate] = useState("");
@@ -454,6 +467,28 @@ function Dashboard() {
       return res.json();
     },
   });
+  const { data: cameraUptimeRes } = useQuery<{ data: CameraUptimeSummaryRow[] }>({
+    queryKey: ["camera_uptime", "dashboard_preview", startDate, endDate],
+    refetchInterval: 15000,
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (startDate) params.append("start_date", startDate);
+      if (endDate) params.append("end_date", endDate);
+      const qs = params.toString();
+      const res = await authFetch(
+        `${API_BASE_URL}/api/alerts/stats/camera-uptime${qs ? `?${qs}` : ""}`,
+      );
+      if (!res.ok) throw new Error(`Server merespons status ${res.status}`);
+      return res.json();
+    },
+  });
+  const offlineCameraRows = useMemo(
+    () =>
+      (cameraUptimeRes?.data ?? []).filter(
+        (r) => r.current_status !== "KAMERA ONLINE",
+      ),
+    [cameraUptimeRes?.data],
+  );
 
   const todayBreakdown = useMemo(() => {
     let mobil = 0,
@@ -587,13 +622,39 @@ function Dashboard() {
 
     return [...vehicleItems, ...trackingItems, ...cameraItems, ...documentItems]
       .sort((a, b) => parseTime(b.time) - parseTime(a.time))
-      .slice(0, PREVIEW_LIMIT);
+      .slice(0, 8);
   }, [groupedVehicles, trackingEvents, offlineCams, recentDocuments, navigate]);
+
+  const dockActivityStats = useMemo(() => {
+    let loading = 0;
+    let unloading = 0;
+    let review = 0;
+    for (const g of groupedVehicles) {
+      const first = g.events[0];
+      const isTruk =
+        (first?.jenis_kendaraan || "").includes("Truk") || first?.jenis_kendaraan === "Pickup";
+      if (!isTruk) continue;
+      const akt = classifyAktivitasFromEvents(g.events);
+      if (!akt) continue;
+      if (akt.tone === "loading") loading += 1;
+      else if (akt.tone === "unloading") unloading += 1;
+      else review += 1;
+    }
+    return { loading, unloading, review, total: loading + unloading + review };
+  }, [groupedVehicles]);
 
   const vehicleHourly = useMemo(
     () => buildHourlyFromStats(vehicleIntervalRaw),
     [vehicleIntervalRaw],
   );
+  const peakHour = useMemo(() => {
+    let best: { label: string; total: number } | null = null;
+    for (const b of vehicleHourly) {
+      const t = b.Mobil + b.Truk;
+      if (t > 0 && (!best || t > best.total)) best = { label: b.label, total: t };
+    }
+    return best;
+  }, [vehicleHourly]);
   const camerasDown = Number(cameraStats?.mati ?? 0);
   const hasCameraTotalField = typeof cameraStats?.total === "number";
   const isCameraTableEmpty = hasCameraTotalField && Number(cameraStats.total) === 0;
@@ -615,86 +676,60 @@ function Dashboard() {
   const totalVehicles = vehicleIntervalRaw.reduce((s, r) => s + r.total, 0);
 
   return (
-    <main className="flex-1 transition-colors duration-300 bg-[#f2f5f2] dark:bg-[#13130e] text-slate-900 dark:text-slate-100">
-      <div className="mx-auto max-w-[1680px] px-6 pt-6 pb-4 border-b transition-colors duration-300 bg-white dark:bg-[#1a1a14] border-slate-200 dark:border-[#2e2e25]">
-        <BreadcrumbNavInside />
-        <div className="flex items-center justify-between mt-2">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight font-space text-slate-900 dark:text-slate-100">
-              Dashboard Pemantauan
-            </h1>
-            <p className="text-sm font-mono mt-1 text-slate-500 dark:text-slate-400">
-              Aktivitas tracking PO, kendaraan, & kamera
-            </p>
-          </div>
-          <LastUpdated at={lastUpdatedAt} />
-        </div>
-      </div>
+    <main className="flex-1 min-h-screen transition-colors duration-300 bg-[#f8fafc] dark:bg-[#13130e] text-slate-900 dark:text-slate-100">
+      <header className="sticky top-0 z-20 border-b transition-colors duration-300 bg-white/95 dark:bg-[#13130e]/95 backdrop-blur-xl border-[#e2e8f0] dark:border-[#2e2e25]">
+        <div className="mx-auto max-w-[1680px] px-6 py-4">
+          <BreadcrumbNavInside />
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-3">
+                <h1 className="text-2xl font-bold tracking-tight font-space text-slate-900 dark:text-slate-100">
+                  Dashboard Pemantauan
+                </h1>
+                <LastUpdated at={lastUpdatedAt} />
+              </div>
+              <p className="text-xs font-mono mt-0.5 text-slate-500 dark:text-slate-400">
+                Ringkasan operasional tracking PO, lalu lintas kendaraan, & kesehatan kamera
+              </p>
+            </div>
 
-      <div className="mx-auto max-w-[1680px] px-6 py-6">
-        <div className="relative z-20 mb-8 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2e2e25] dark:bg-[#13130e]">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400">
-                <CalendarRange className="h-6 w-6" />
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                  Periode Data
-                </h3>
-                <p className="text-[11px] text-slate-400 dark:text-slate-500">
-                  Tentukan rentang waktu data yang ingin ditampilkan
-                </p>
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <DateRangeFilter
+                startDate={startDate}
+                endDate={endDate}
+                onChange={(start, end) => {
+                  setStartDate(start);
+                  setEndDate(end);
+                }}
+              />
+              {(startDate || endDate) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartDate("");
+                    setEndDate("");
+                  }}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#2e2e25] bg-white dark:bg-[#1a1a14] px-3 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#22221a] transition-colors"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Reset
+                </button>
+              )}
             </div>
           </div>
-
-          <DateRangeFilter
-            startDate={startDate}
-            endDate={endDate}
-            onChange={(start, end) => {
-              setStartDate(start);
-              setEndDate(end);
-            }}
-          />
         </div>
-        {/* KPI Cards */}
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4 items-start mb-8">
-          {/* PO Aktif: ringkasan posisi saat ini dari /api/tracking/summary
-              (bukan hitungan per rentang tanggal). */}
-          <KpiCard
-            icon={
-              <div className="relative flex items-center justify-center">
-                <Boxes className="h-5 w-5 text-amber-600 dark:text-amber-400 z-10" />
-                {(trackingSummary?.pending_approval ?? 0) > 0 && (
-                  <span className="animate-pulse absolute inline-flex h-full w-full rounded-full bg-amber-500/20"></span>
-                )}
-              </div>
-            }
-            accent="amber"
-            label="PO Aktif"
-            value={String(trackingSummary?.po_aktif ?? 0)}
-            hint={
-              trackingSummary
-                ? `${trackingSummary.total_pallet} pallet${trackingSummary.pending_approval > 0 ? ` · ${trackingSummary.pending_approval} perlu ACC` : ` · ${trackingSummary.missing} hilang`}`
-                : "Memuat…"
-            }
-            isLoading={isTrackingSummaryLoading}
-            onClick={() => goTracking()}
-          />
+      </header>
+
+      <div className="mx-auto max-w-[1680px] px-6 py-6">
+        {/* KPI Cards: 4 Kartu Sejajar & Padat Informasi */}
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 mb-6">
           <KpiCard
             icon={
               isCameraStatsError || camerasDown > 0 ? (
                 <CameraOff className="h-5 w-5 text-red-600 dark:text-red-400" />
               ) : isCameraTableEmpty || !cameraStats ? (
-                <span className="relative flex h-3 w-3">
-                  <span className="relative inline-flex rounded-full h-3 w-3 bg-amber-500"></span>
-                </span>
+                <Camera className="h-5 w-5 text-amber-500" />
               ) : (
-                <span className="relative flex h-3 w-3">
-                  <span className="animate-pulse absolute inline-flex h-full w-full rounded-full bg-emerald-500/20"></span>
-                  <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
-                </span>
+                <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
               )
             }
             accent={
@@ -721,63 +756,111 @@ function Dashboard() {
                   ? "Menunggu data dari monitor kamera"
                   : !cameraStats
                     ? "Memuat…"
-                    : camerasDown === 0
-                      ? `${camerasOnline}/${totalCameras} Kamera Beroperasi`
-                      : `dari ${totalCameras} total kamera`
+                    : `${camerasOnline}/${totalCameras} kamera beroperasi`
+            }
+            badges={
+              offlineCameraRows.length > 0
+                ? offlineCameraRows.slice(0, 3).map((cam) => ({
+                    label: cam.camera,
+                    tone: "rose" as const,
+                  }))
+                : undefined
+            }
+            extraBadgeCount={
+              offlineCameraRows.length > 3 ? offlineCameraRows.length - 3 : undefined
             }
             isLoading={isCameraStatsLoading}
             onClick={() => navigate({ to: "/logs/cameras" })}
           />
-          {/* Total Kendaraan */}
+
           <KpiCardBreakdown
             icon={<Car className="h-5 w-5" />}
             accent="blue"
-            label="Total Kendaraan"
+            label="Kendaraan Tercatat"
             breakdown={todayBreakdown}
-            hint={startDate || endDate ? "Pada periode terpilih" : "Terekam hari ini"}
+            hint={startDate || endDate ? "Pada periode terpilih" : "Total tercatat hari ini"}
             isLoading={isVehicleIntervalLoading}
             onClick={() => navigate({ to: "/logs/vehicles" })}
           />
-          {/* Log Terbaru: feed kecil, bukan angka — biar tetap informatif
-              tanpa harus mendefinisikan ulang arti "pelanggaran" */}
-          <RecentActivityCard items={recentActivity} />
+
+          <KpiCard
+            icon={<Boxes className="h-5 w-5 text-amber-600 dark:text-amber-400" />}
+            accent={(trackingSummary?.pending_approval ?? 0) > 0 ? "rose" : "amber"}
+            label="PO & Pallet Aktif"
+            value={String(trackingSummary?.po_aktif ?? 0)}
+            trend={
+              trackingSummary && trackingSummary.moved_today > 0
+                ? `${trackingSummary.moved_today} pindah hari ini`
+                : undefined
+            }
+            hint={
+              trackingSummary ? `${trackingSummary.total_pallet} total pallet terpantau` : "Memuat…"
+            }
+            badges={
+              trackingSummary
+                ? [
+                    { label: `${trackingSummary.present} terlihat`, tone: "emerald" as const },
+                    ...(trackingSummary.pending_approval > 0
+                      ? [
+                          {
+                            label: `${trackingSummary.pending_approval} perlu ACC`,
+                            tone: "rose" as const,
+                          },
+                        ]
+                      : trackingSummary.missing > 0
+                        ? [{ label: `${trackingSummary.missing} hilang`, tone: "rose" as const }]
+                        : []),
+                  ]
+                : undefined
+            }
+            isLoading={isTrackingSummaryLoading}
+            onClick={() => goTracking()}
+          />
+
+          <KpiCard
+            icon={<Activity className="h-5 w-5 text-orange-600 dark:text-orange-400" />}
+            accent="orange"
+            label="Aktivitas Dock (Truk)"
+            value={String(dockActivityStats.total)}
+            hint="Dari siklus truk/pickup terbaru"
+            badges={[
+              { label: `${dockActivityStats.loading} Loading`, tone: "orange" as const },
+              { label: `${dockActivityStats.unloading} Unloading`, tone: "emerald" as const },
+              ...(dockActivityStats.review > 0
+                ? [{ label: `${dockActivityStats.review} Review`, tone: "slate" as const }]
+                : []),
+            ]}
+            onClick={() => navigate({ to: "/logs/vehicles" })}
+          />
         </div>
 
-        {/* Charts Section */}
-        <div className="grid grid-cols-1 gap-6 mb-8">
-          <div className="rounded-xl border p-5 shadow-sm transition-colors duration-300 bg-white dark:bg-[#1a1a14] border-slate-200 dark:border-[#2e2e25]">
-            {/* Header + legend pill */}
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        {/* Main Row: Hourly Chart (8 cols) + Live Activity Timeline (4 cols) */}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 mb-6">
+          <div className="xl:col-span-8 rounded-xl border p-5 shadow-sm transition-colors duration-300 bg-white dark:bg-[#1a1a14] border-slate-200 dark:border-[#2e2e25]">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold flex items-center gap-2 font-space text-slate-900 dark:text-slate-100">
-                  <span className="inline-block w-1 h-4 rounded-full bg-indigo-700 dark:bg-indigo-500" />
-                  Deteksi Kendaraan
+                  <span className="inline-block w-1 h-4 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+                  Distribusi Kendaraan per Jam
                 </h3>
-                <p className="text-xs font-mono mt-1 text-slate-500 dark:text-slate-400">
-                  Distribusi kendaraan masuk per jam (agregat dari rentang terpilih)
+                <p className="text-xs font-mono mt-0.5 text-slate-500 dark:text-slate-400">
+                  Total {totalVehicles} unit
+                  {peakHour ? ` · Jam tersibuk ${peakHour.label} (${peakHour.total} unit)` : ""}
                 </p>
               </div>
-              <div className="flex items-center gap-5 rounded-full border border-slate-200 bg-slate-50/50 px-3.5 py-1.5 dark:border-[#2e2e25] dark:bg-[#13130e]">
+              <div className="flex items-center gap-4 rounded-full border border-slate-200 bg-slate-50/70 px-3.5 py-1.5 dark:border-[#2e2e25] dark:bg-[#13130e]">
                 <span className="flex items-center gap-1.5 text-[11px] font-mono font-medium text-slate-600 dark:text-slate-300">
                   <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />
-                  Mobil
+                  Mobil ({todayBreakdown.mobil})
                 </span>
                 <span className="flex items-center gap-1.5 text-[11px] font-mono font-medium text-slate-600 dark:text-slate-300">
                   <span className="h-2.5 w-2.5 rounded-full bg-orange-500" />
-                  Truk
+                  Truk ({todayBreakdown.truk})
                 </span>
               </div>
             </div>
 
-            {/* FIX: sebelumnya pakai AreaChart dengan 2 Area yang sama-sama
-                punya fill. Kalau nilai Truk & Mobil sama-sama muncul di jam
-                yang sama, Area yang digambar belakangan (Truk) menimpa
-                habis Area yang digambar duluan (Mobil) di rentang y yang
-                overlap -- garis birunya jadi kelihatan hilang total padahal
-                datanya ada. BarChart dengan bar berdampingan (bukan
-                ditumpuk) tidak punya masalah saling menutupi ini sama
-                sekali, apa pun perbandingan nilainya. */}
-            <ResponsiveContainer width="100%" height={340}>
+            <ResponsiveContainer width="100%" height={300}>
               <BarChart data={vehicleHourly} margin={{ top: 8, right: 16, left: -8, bottom: 8 }}>
                 <CartesianGrid
                   strokeDasharray="4 6"
@@ -877,6 +960,10 @@ function Dashboard() {
                 />
               </BarChart>
             </ResponsiveContainer>
+          </div>
+
+          <div className="xl:col-span-4 rounded-xl border p-5 shadow-sm transition-colors duration-300 bg-white dark:bg-[#1a1a14] border-slate-200 dark:border-[#2e2e25] flex flex-col">
+            <RecentActivityCard items={recentActivity} />
           </div>
         </div>
 
@@ -1020,27 +1107,25 @@ function Dashboard() {
                           onClick={() => setHistoryVehicleId(group.key)}
                           className="flex gap-3.5 items-center p-3 rounded-xl border border-slate-100 dark:border-[#26261e]/80 bg-slate-50/50 dark:bg-[#13130e]/40 cursor-pointer hover:border-indigo-200 dark:hover:border-indigo-900/50 hover:bg-indigo-50/30 dark:hover:bg-indigo-950/20 transition-all duration-200 shadow-sm"
                         >
-                          <div className="flex flex-shrink-0 gap-1">
-                            <div className="viewfinder relative rounded overflow-hidden">
-                              <span className="vf-tr" />
-                              <span className="vf-bl" />
+                          <div className="flex flex-shrink-0 gap-1.5">
+                            <div className="relative h-14 w-16 rounded-lg overflow-hidden border border-slate-200 dark:border-[#2e2e25]">
                               <img
                                 src={`data:image/jpeg;base64,${masuk.gambar_base64}`}
-                                className="h-14 w-14 rounded object-cover bg-slate-100 dark:bg-[#22221a]"
+                                alt="Foto Masuk"
+                                className="h-full w-full object-cover bg-slate-100 dark:bg-[#22221a]"
                               />
-                              <span className="absolute bottom-0 left-0 right-0 bg-emerald-600/90 text-center text-[10px] font-bold text-white leading-tight">
-                                MASUK
+                              <span className="absolute top-1 left-1 rounded bg-emerald-600/90 px-1 py-0.5 text-[9px] font-mono font-bold text-white leading-none">
+                                IN
                               </span>
                             </div>
-                            <div className="viewfinder relative rounded overflow-hidden">
-                              <span className="vf-tr" />
-                              <span className="vf-bl" />
+                            <div className="relative h-14 w-16 rounded-lg overflow-hidden border border-slate-200 dark:border-[#2e2e25]">
                               <img
                                 src={`data:image/jpeg;base64,${keluar.gambar_base64}`}
-                                className="h-14 w-14 rounded object-cover bg-slate-100 dark:bg-[#22221a]"
+                                alt="Foto Keluar"
+                                className="h-full w-full object-cover bg-slate-100 dark:bg-[#22221a]"
                               />
-                              <span className="absolute bottom-0 left-0 right-0 bg-orange-600/90 text-center text-[10px] font-bold text-white leading-tight">
-                                KELUAR
+                              <span className="absolute top-1 left-1 rounded bg-orange-600/90 px-1 py-0.5 text-[9px] font-mono font-bold text-white leading-none">
+                                OUT
                               </span>
                             </div>
                           </div>
@@ -1290,47 +1375,73 @@ function Dashboard() {
           </div>
         </div>
 
-        {/* Camera Offline Section */}
+        {/* Camera Status & Offline Section */}
         <div className="rounded-xl border p-5 shadow-sm transition-colors duration-300 bg-white dark:bg-[#1a1a14] border-slate-200 dark:border-[#2e2e25]">
           <div className="flex items-center justify-between mb-4">
             <span className="text-sm font-semibold flex items-center gap-2 font-space text-slate-900 dark:text-slate-100">
-              <CameraOff className="h-4 w-4 text-red-600 dark:text-red-400" /> Laporan Kamera Mati
+              {offlineCameraRows.length > 0 || offlineCams.length > 0 ? (
+                <CameraOff className="h-4 w-4 text-red-600 dark:text-red-400" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              )}
+              Kesehatan Kamera & Kejadian Offline
             </span>
             <Link
               to="/logs/cameras"
-              className="text-xs hover:underline font-medium text-indigo-700 dark:text-indigo-500"
+              className="group inline-flex items-center gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 shadow-sm transition-all duration-200 hover:border-indigo-200 hover:bg-indigo-50/50 hover:text-indigo-600 dark:border-[#26261e] dark:bg-[#13130e]/60 dark:text-slate-400 dark:hover:border-indigo-500/30 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-400"
             >
-              Lihat semua →
+              <span>Lihat uptime & log</span>
+              <ArrowRight className="h-3.5 w-3.5 text-slate-400 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-indigo-600 dark:text-slate-500 dark:group-hover:text-indigo-400" />
             </Link>
           </div>
-          {offlineCams.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
-              <CameraOff className="h-12 w-12 mb-3 text-slate-400" strokeWidth={1.5} />
-              <h4 className="text-base font-semibold font-space text-slate-900 dark:text-slate-100">
-                Semua Kamera Online
-              </h4>
-              <p className="mt-1 text-sm font-mono text-slate-500 dark:text-slate-400">
-                Tidak ada laporan kamera mati saat ini.
-              </p>
+          {offlineCameraRows.length > 0 && (
+            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50/70 px-3.5 py-2.5 dark:border-red-900/50 dark:bg-red-950/20">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 dark:text-red-400">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Saat ini offline ({offlineCameraRows.length}):
+              </span>
+              {offlineCameraRows.map((cam) => (
+                <span
+                  key={cam.kamera_id || cam.camera}
+                  className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-red-700 dark:bg-red-900/40 dark:text-red-300"
+                >
+                  {cam.camera}
+                </span>
+              ))}
             </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          )}
+          {offlineCams.length === 0 && offlineCameraRows.length === 0 ? (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-lg border border-emerald-200/70 bg-emerald-50/50 px-4 py-4 dark:border-emerald-900/40 dark:bg-emerald-950/15">
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div>
+                  <h4 className="text-sm font-semibold font-space text-slate-900 dark:text-slate-100">
+                    Semua Kamera Beroperasi Normal
+                  </h4>
+                  <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                    {camerasOnline}/{totalCameras} kamera terpantau online, tidak ada kejadian offline pada periode ini.
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : offlineCams.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {offlineCams.slice(0, PREVIEW_LIMIT).map((c) => (
                 <div
                   key={c.id}
                   onClick={() => navigate({ to: "/logs/cameras" })}
-                  className="flex items-center justify-between p-3 rounded-lg border bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-900/50 cursor-pointer hover:bg-red-100 dark:hover:bg-red-950/40 transition-colors"
+                  className="flex items-center justify-between p-3 rounded-lg border bg-red-50/70 dark:bg-red-950/20 border-red-200 dark:border-red-900/50 cursor-pointer hover:bg-red-100/70 dark:hover:bg-red-950/40 transition-colors"
                 >
-                  <span className="text-sm font-medium font-mono text-red-700 dark:text-red-400">
+                  <span className="text-xs font-semibold font-mono text-red-700 dark:text-red-400 truncate">
                     {c.camera}
                   </span>
-                  <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 shrink-0 ml-2">
                     {formatDateTime(c.created_at)}
                   </span>
                 </div>
               ))}
             </div>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -1417,77 +1528,62 @@ function Dashboard() {
                   })()}
               </div>
 
-              {/* AUTO-GENERATED PARAGRAPH — sama seperti di halaman Kendaraan */}
-              <div className="text-sm leading-relaxed text-[#334155] dark:text-[#cbd5e1] font-sans border-b border-[#e2e8f0] dark:border-[#2e2e25] pb-4">
-                {generateAutoDescription(selectedVehicle)}
+              {/* METADATA TERSTRUKTUR */}
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#e2e8f0] dark:border-[#2e2e25]">
+                <div className="rounded-lg border border-slate-200/80 dark:border-[#26261e] bg-slate-50/70 dark:bg-[#13130e]/70 p-2.5">
+                  <p className="flex items-center gap-1.5 text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
+                    <Calendar className="h-3 w-3" /> Waktu
+                  </p>
+                  <p className="mt-1 text-xs font-semibold font-mono text-slate-900 dark:text-slate-100">
+                    {formatShortDate(selectedVehicle.timestamp)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200/80 dark:border-[#26261e] bg-slate-50/70 dark:bg-[#13130e]/70 p-2.5">
+                  <p className="flex items-center gap-1.5 text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
+                    <MapPin className="h-3 w-3" /> Kamera
+                  </p>
+                  <p className="mt-1 text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {selectedVehicle.kamera_nama || "Tidak tersedia"}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200/80 dark:border-[#26261e] bg-slate-50/70 dark:bg-[#13130e]/70 p-2.5">
+                  <p className="flex items-center gap-1.5 text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
+                    <Flag className="h-3 w-3" /> Plat Nomor
+                  </p>
+                  <p className="mt-1 text-xs font-semibold font-mono text-slate-900 dark:text-slate-100">
+                    {selectedVehicle.plat_nomor || "-"}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200/80 dark:border-[#26261e] bg-slate-50/70 dark:bg-[#13130e]/70 p-2.5">
+                  <p className="flex items-center gap-1.5 text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
+                    <BarChart3 className="h-3 w-3" /> ID Log
+                  </p>
+                  <p className="mt-1 text-xs font-semibold font-mono text-slate-900 dark:text-slate-100">
+                    #{selectedVehicle.id}
+                  </p>
+                </div>
+                <div className="col-span-2 rounded-lg border border-slate-200/80 dark:border-[#26261e] bg-slate-50/70 dark:bg-[#13130e]/70 p-2.5">
+                  <p className="flex items-center gap-1.5 text-[10px] text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
+                    <Box className="h-3 w-3" /> Bounding Box
+                  </p>
+                  <p className="mt-1 text-xs font-medium font-mono text-slate-700 dark:text-slate-300">
+                    {(() => {
+                      const hasBBox =
+                        selectedVehicle.bbox_x1 > 0 ||
+                        selectedVehicle.bbox_y1 > 0 ||
+                        selectedVehicle.bbox_x2 > 0 ||
+                        selectedVehicle.bbox_y2 > 0;
+                      return hasBBox
+                        ? `(${selectedVehicle.bbox_x1}, ${selectedVehicle.bbox_y1}) → (${selectedVehicle.bbox_x2}, ${selectedVehicle.bbox_y2})`
+                        : "Tidak tersedia";
+                    })()}
+                  </p>
+                </div>
               </div>
 
-              <div className="space-y-3 pt-2 border-t border-[#e2e8f0] dark:border-[#2e2e25]">
-                <div className="flex items-start gap-3">
-                  <Calendar className="h-5 w-5 text-[#64748b] dark:text-[#94a3b8] mt-0.5" />
-                  <div>
-                    <p className="text-xs text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
-                      Waktu Kejadian
-                    </p>
-                    <p className="text-sm font-medium">
-                      {formatShortDate(selectedVehicle.timestamp)}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-start gap-3">
-                  <MapPin className="h-5 w-5 text-[#64748b] dark:text-[#94a3b8] mt-0.5" />
-                  <div>
-                    <p className="text-xs text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
-                      Lokasi Kamera
-                    </p>
-                    <p className="text-sm font-medium">
-                      {selectedVehicle.kamera_nama || "Tidak tersedia"}
-                    </p>
-                  </div>
-                </div>
-                {selectedVehicle.plat_nomor && (
-                  <div className="flex items-start gap-3">
-                    <Flag className="h-5 w-5 text-[#64748b] dark:text-[#94a3b8] mt-0.5" />
-                    <div>
-                      <p className="text-xs text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
-                        Plat Nomor
-                      </p>
-                      <p className="text-sm font-semibold font-mono plate-number">
-                        {selectedVehicle.plat_nomor}
-                      </p>
-                    </div>
-                  </div>
-                )}
-                <div className="flex items-start gap-3">
-                  <BarChart3 className="h-5 w-5 text-[#64748b] dark:text-[#94a3b8] mt-0.5" />
-                  <div>
-                    <p className="text-xs text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
-                      ID Database
-                    </p>
-                    <p className="text-sm font-medium font-mono">#{selectedVehicle.id}</p>
-                  </div>
-                </div>
-                <div className="flex items-start gap-3">
-                  <Box className="h-5 w-5 text-[#64748b] dark:text-[#94a3b8] mt-0.5" />
-                  <div>
-                    <p className="text-xs text-[#64748b] dark:text-[#94a3b8] font-mono uppercase tracking-wider">
-                      Bounding Box (BBox)
-                    </p>
-                    <p className="text-sm font-medium font-mono">
-                      {(() => {
-                        const hasBBox =
-                          selectedVehicle.bbox_x1 > 0 ||
-                          selectedVehicle.bbox_y1 > 0 ||
-                          selectedVehicle.bbox_x2 > 0 ||
-                          selectedVehicle.bbox_y2 > 0;
-                        return hasBBox
-                          ? `(${selectedVehicle.bbox_x1}, ${selectedVehicle.bbox_y1}) → (${selectedVehicle.bbox_x2}, ${selectedVehicle.bbox_y2})`
-                          : "Tidak tersedia";
-                      })()}
-                    </p>
-                  </div>
-                </div>
-              </div>
+              <p className="rounded-lg border border-slate-200/60 dark:border-[#26261e] bg-slate-50/40 dark:bg-[#13130e]/40 px-3 py-2 text-xs leading-relaxed text-[#64748b] dark:text-[#94a3b8]">
+                {generateAutoDescription(selectedVehicle)}
+              </p>
 
               <div className="pt-3 border-t border-[#e2e8f0] dark:border-[#2e2e25] flex flex-col gap-2">
                 {selectedVehicle.vehicle_id && (
@@ -1570,93 +1666,64 @@ function RecentActivityCard({
   }[];
 }) {
   return (
-    <div
-      className={`group relative overflow-hidden rounded-xl border p-5 bg-white dark:bg-[#1a1a14] border-slate-200 dark:border-[#2e2e25] transition-all duration-300 hover:-translate-y-0.5 ${ACCENTS.violet.glow}`}
-    >
-      <span
-        className={`absolute inset-y-0 left-0 w-[3px] ${ACCENTS.violet.bar} opacity-60 group-hover:opacity-100 transition-opacity duration-300`}
-      />
-
-      <div className="flex items-center justify-between">
+    <div className="flex h-full flex-col">
+      <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span className={`h-1.5 w-1.5 rounded-full ${ACCENTS.violet.dot} animate-pulse`} />
-          <span className="text-[11px] font-medium uppercase tracking-wider font-mono text-slate-500 dark:text-slate-400">
-            Log Terbaru
-          </span>
+          <span className={`h-2 w-2 rounded-full ${ACCENTS.violet.dot} animate-pulse`} />
+          <h3 className="text-sm font-semibold font-space text-slate-900 dark:text-slate-100">
+            Aktivitas Terbaru
+          </h3>
         </div>
-        <div
-          className={`flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 dark:border-[#2e2e25] ${ACCENTS.violet.text} transition-transform duration-300 group-hover:scale-110`}
-        >
-          <NotebookText className="h-4 w-4" />
-        </div>
+        <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[10px] font-mono text-slate-500 dark:border-[#2e2e25] dark:bg-[#13130e] dark:text-slate-400">
+          {items.length} event
+        </span>
       </div>
 
       {items.length === 0 ? (
-        <p className="mt-4 py-3 text-xs font-mono text-slate-400 dark:text-slate-500">
-          Belum ada aktivitas
-        </p>
+        <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
+          <Clock className="mb-2 h-8 w-8 text-slate-400" strokeWidth={1.5} />
+          <p className="text-xs font-mono text-slate-400 dark:text-slate-500">
+            Belum ada aktivitas terbaru
+          </p>
+        </div>
       ) : (
-        <table className="mt-3 w-full table-fixed border-collapse text-left">
-          <thead>
-            <tr className="border-b border-slate-200 dark:border-[#2e2e25]">
-              <th className="w-[34%] pb-1.5 pr-2 text-[10px] font-semibold uppercase tracking-wider font-mono text-slate-400 dark:text-slate-500">
-                Waktu
-              </th>
-              <th className="pb-1.5 pr-2 text-[10px] font-semibold uppercase tracking-wider font-mono text-slate-400 dark:text-slate-500">
-                Aktivitas
-              </th>
-              <th className="w-[26%] pb-1.5 text-right text-[10px] font-semibold uppercase tracking-wider font-mono text-slate-400 dark:text-slate-500">
-                Sumber
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item) => (
-              <tr
-                key={item.id}
-                tabIndex={0}
-                onClick={item.onSelect}
-                onKeyDown={(ev) => {
-                  if (ev.key === "Enter") item.onSelect();
-                }}
-                className="cursor-pointer border-b border-slate-100 dark:border-[#22221a] last:border-0 hover:bg-slate-50 dark:hover:bg-[#22221a]/60 transition-colors"
+        <div className="flex-1 max-h-[300px] overflow-y-auto pr-1 divide-y divide-slate-100 dark:divide-[#26261e]">
+          {items.map((item) => (
+            <div
+              key={item.id}
+              tabIndex={0}
+              onClick={item.onSelect}
+              onKeyDown={(ev) => {
+                if (ev.key === "Enter") item.onSelect();
+              }}
+              className="flex cursor-pointer items-start gap-3 py-2.5 px-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-[#22221a]/60 transition-colors"
+            >
+              <span
+                className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-current/10 ${ACCENTS[item.accent].text}`}
               >
-                <td className="py-1.5 pr-2 align-top">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-current/10 ${ACCENTS[item.accent].text}`}
-                    >
-                      {item.icon}
-                    </span>
-                    <div className="leading-tight">
-                      <p className="text-[11px] font-semibold font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                        {formatRecentTime(item.time).time}
-                      </p>
-                      <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
-                        {formatRecentTime(item.time).dateLabel}
-                      </p>
-                    </div>
-                  </div>
-                </td>
-                <td className="py-1.5 pr-2 align-top">
-                  <p className="truncate text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                {item.icon}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
                     {item.label}
                   </p>
-                  <p className="truncate text-[10px] font-mono text-slate-400 dark:text-slate-500">
-                    {item.detail || "—"}
-                  </p>
-                </td>
-                <td className="py-1.5 text-right align-top">
                   <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-mono font-medium bg-current/10 ${ACCENTS[item.accent].text}`}
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-mono font-medium bg-current/10 ${ACCENTS[item.accent].text}`}
                   >
                     {item.category}
                   </span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </div>
+                <p className="mt-0.5 truncate text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                  {item.detail || "—"}
+                </p>
+                <p className="mt-0.5 text-[10px] font-mono text-slate-400 dark:text-slate-500">
+                  {formatRecentTime(item.time).time} · {formatRecentTime(item.time).dateLabel}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -1740,6 +1807,13 @@ function KpiSparkline({ data, color }: { data: number[]; color: string }) {
   );
 }
 
+const BADGE_TONES = {
+  emerald: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/35 dark:text-emerald-400 dark:border-emerald-900/50",
+  rose: "bg-red-50 text-red-700 border-red-200 dark:bg-red-950/35 dark:text-red-400 dark:border-red-900/50",
+  orange: "bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/35 dark:text-orange-400 dark:border-orange-900/50",
+  slate: "bg-slate-100 text-slate-600 border-slate-200 dark:bg-[#13130e] dark:text-slate-400 dark:border-[#2e2e25]",
+} as const;
+
 function KpiCard({
   icon,
   accent = "blue",
@@ -1747,6 +1821,8 @@ function KpiCard({
   value,
   hint,
   trend,
+  badges,
+  extraBadgeCount,
   sparklineData,
   detail,
   isLoading,
@@ -1758,6 +1834,8 @@ function KpiCard({
   value: string;
   hint?: string;
   trend?: string;
+  badges?: { label: string; tone: keyof typeof BADGE_TONES }[];
+  extraBadgeCount?: number;
   sparklineData?: number[];
   detail?: React.ReactNode;
   isLoading?: boolean;
@@ -1769,7 +1847,7 @@ function KpiCard({
   return (
     <div
       onClick={() => (onClick ? onClick() : detail && setOpen((o) => !o))}
-      className={`group relative overflow-hidden rounded-xl border p-5 bg-white dark:bg-[#1a1a14] border-slate-200 dark:border-[#2e2e25] transition-all duration-300 hover:-translate-y-0.5 ${a.glow} ${
+      className={`group relative flex flex-col justify-between overflow-hidden rounded-xl border p-5 bg-white dark:bg-[#1a1a14] border-slate-200 dark:border-[#2e2e25] transition-all duration-300 hover:-translate-y-0.5 ${a.glow} ${
         detail || onClick ? "cursor-pointer" : ""
       }`}
     >
@@ -1777,40 +1855,61 @@ function KpiCard({
         className={`absolute inset-y-0 left-0 w-[3px] ${a.bar} opacity-60 group-hover:opacity-100 transition-opacity duration-300`}
       />
 
-      <div className="flex items-start justify-between">
-        <div className="flex items-center gap-2">
-          <span className={`h-1.5 w-1.5 rounded-full ${a.dot}`} />
-          <span className="text-[11px] font-medium uppercase tracking-wider font-mono text-slate-500 dark:text-slate-400">
-            {label}
-          </span>
+      <div>
+        <div className="flex items-start justify-between">
+          <div className="flex items-center gap-2">
+            <span className={`h-1.5 w-1.5 rounded-full ${a.dot}`} />
+            <span className="text-[11px] font-medium uppercase tracking-wider font-mono text-slate-500 dark:text-slate-400">
+              {label}
+            </span>
+          </div>
+          <div
+            className={`flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 dark:border-[#2e2e25] ${a.text} transition-transform duration-300 group-hover:scale-110`}
+          >
+            {icon}
+          </div>
         </div>
-        <div
-          className={`flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 dark:border-[#2e2e25] ${a.text} transition-transform duration-300 group-hover:scale-110`}
-        >
-          {icon}
+
+        <div className="mt-2.5 flex items-end justify-between gap-2">
+          {isLoading ? (
+            <div className="h-8 w-20 animate-pulse rounded bg-slate-200 dark:bg-[#22221a]" />
+          ) : (
+            <p className="text-2xl sm:text-3xl font-bold tracking-tight font-space tabular-nums text-slate-900 dark:text-slate-100">
+              {value}
+            </p>
+          )}
+          {trend && !isLoading && (
+            <span className={`mb-0.5 text-[11px] font-mono font-medium ${a.text}`}>{trend}</span>
+          )}
         </div>
+
+        {sparklineData && !isLoading && (
+          <div className="mt-2">
+            <KpiSparkline data={sparklineData} color={a.stroke} />
+          </div>
+        )}
       </div>
 
-      <div className="mt-3 flex items-end justify-between gap-2">
-        {isLoading ? (
-          <div className="h-8 w-16 animate-pulse rounded bg-slate-200 dark:bg-[#22221a]" />
-        ) : (
-          <p className="text-3xl font-bold tracking-tight font-space tabular-nums text-slate-900 dark:text-slate-100">
-            {value}
-          </p>
-        )}
-        {trend && !isLoading && (
-          <span className={`mb-1 text-[11px] font-mono font-medium ${a.text}`}>{trend}</span>
+      <div className="mt-2.5">
+        {hint && <p className="text-xs font-mono text-slate-500 dark:text-slate-400">{hint}</p>}
+        {badges && badges.length > 0 && !isLoading && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {badges.map((b) => (
+              <span
+                key={b.label}
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-mono font-semibold ${BADGE_TONES[b.tone]}`}
+              >
+                {b.label}
+              </span>
+            ))}
+            {extraBadgeCount && extraBadgeCount > 0 ? (
+              <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-mono font-semibold bg-slate-100 text-slate-600 border-slate-200 dark:bg-[#13130e] dark:text-slate-400 dark:border-[#2e2e25]">
+                +{extraBadgeCount} lainnya
+              </span>
+            ) : null}
+          </div>
         )}
       </div>
-
-      {sparklineData && !isLoading && (
-        <div className="mt-2">
-          <KpiSparkline data={sparklineData} color={a.stroke} />
-        </div>
-      )}
-
-      <p className="mt-1 text-xs font-mono text-slate-500 dark:text-slate-400">{hint}</p>
 
       {detail && (
         <div
@@ -1846,12 +1945,13 @@ function KpiCardBreakdown({
 }) {
   const a = ACCENTS[accent];
   const total = breakdown.mobil + breakdown.truk;
-  const mobilPct = total > 0 ? (breakdown.mobil / total) * 100 : 50;
+  const mobilPct = total > 0 ? (breakdown.mobil / total) * 100 : 0;
+  const trukPct = total > 0 ? (breakdown.truk / total) * 100 : 0;
 
   return (
     <div
       onClick={onClick}
-      className={`group relative overflow-hidden rounded-xl border p-5 bg-white dark:bg-[#1a1a14] border-slate-200 dark:border-[#2e2e25] transition-all duration-300 hover:-translate-y-0.5 ${a.glow} ${
+      className={`group relative flex flex-col justify-between overflow-hidden rounded-xl border p-5 bg-white dark:bg-[#1a1a14] border-slate-200 dark:border-[#2e2e25] transition-all duration-300 hover:-translate-y-0.5 ${a.glow} ${
         onClick ? "cursor-pointer" : ""
       }`}
     >
@@ -1859,56 +1959,59 @@ function KpiCardBreakdown({
         className={`absolute inset-y-0 left-0 w-[3px] ${a.bar} opacity-60 group-hover:opacity-100 transition-opacity duration-300`}
       />
 
-      <div className="flex items-start justify-between">
-        <div className="flex items-center gap-2">
-          <span className={`h-1.5 w-1.5 rounded-full ${a.dot}`} />
-          <span className="text-[11px] font-medium uppercase tracking-wider font-mono text-slate-500 dark:text-slate-400">
-            {label}
-          </span>
+      <div>
+        <div className="flex items-start justify-between">
+          <div className="flex items-center gap-2">
+            <span className={`h-1.5 w-1.5 rounded-full ${a.dot}`} />
+            <span className="text-[11px] font-medium uppercase tracking-wider font-mono text-slate-500 dark:text-slate-400">
+              {label}
+            </span>
+          </div>
+          <div
+            className={`flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 dark:border-[#2e2e25] ${a.text} transition-transform duration-300 group-hover:scale-110`}
+          >
+            {icon}
+          </div>
         </div>
-        <div
-          className={`flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 dark:border-[#2e2e25] ${a.text} transition-transform duration-300 group-hover:scale-110`}
-        >
-          {icon}
-        </div>
+
+        {isLoading ? (
+          <div className="mt-3 h-8 w-24 animate-pulse rounded bg-slate-200 dark:bg-[#22221a]" />
+        ) : (
+          <div className="mt-2.5 flex items-baseline gap-4">
+            <span className="text-2xl sm:text-3xl font-bold font-space tabular-nums text-slate-900 dark:text-slate-100">
+              {total}
+            </span>
+            <div className="flex items-center gap-3 text-xs font-mono text-slate-600 dark:text-slate-300">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-blue-500" />
+                {breakdown.mobil} Mobil
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-orange-500" />
+                {breakdown.truk} Truk
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
-      {isLoading ? (
-        <div className="mt-4 flex items-center gap-3">
-          <div className="h-6 w-10 animate-pulse rounded bg-slate-200 dark:bg-[#22221a]" />
-          <div className="h-6 w-10 animate-pulse rounded bg-slate-200 dark:bg-[#22221a]" />
+      <div className="mt-2.5">
+        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#13130e]">
+          {total > 0 && (
+            <>
+              <div
+                className="h-full bg-blue-500 transition-all duration-500"
+                style={{ width: `${mobilPct}%` }}
+              />
+              <div
+                className="h-full bg-orange-500 transition-all duration-500"
+                style={{ width: `${trukPct}%` }}
+              />
+            </>
+          )}
         </div>
-      ) : (
-        <>
-          <div className="mt-3 flex items-baseline gap-5">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-bold font-space tabular-nums text-slate-900 dark:text-slate-100">
-                {breakdown.mobil}
-              </span>
-              <span className="flex items-center gap-1 text-xs font-mono text-slate-500 dark:text-slate-400">
-                <Car className="h-3 w-3 text-blue-500" /> Mobil
-              </span>
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-bold font-space tabular-nums text-slate-900 dark:text-slate-100">
-                {breakdown.truk}
-              </span>
-              <span className="flex items-center gap-1 text-xs font-mono text-slate-500 dark:text-slate-400">
-                <Truck className="h-3 w-3 text-orange-500" /> Truk
-              </span>
-            </div>
-          </div>
-
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#13130e]">
-            <div
-              className="h-full bg-blue-500 transition-all duration-500"
-              style={{ width: `${mobilPct}%` }}
-            />
-          </div>
-        </>
-      )}
-
-      <p className="mt-2 text-xs font-mono text-slate-500 dark:text-slate-400">{hint}</p>
+        {hint && <p className="mt-2 text-xs font-mono text-slate-500 dark:text-slate-400">{hint}</p>}
+      </div>
     </div>
   );
 }

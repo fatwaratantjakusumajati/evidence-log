@@ -217,14 +217,11 @@ export function VehicleHistoryModal({
                               </button>
                             </div>
                           )}
-                          <div className="min-w-0 flex-1 space-y-1.5">
-                            <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                              {generateAutoDescription(ev)}
-                            </p>
+                          <div className="min-w-0 flex-1 space-y-2">
                             <div className="flex flex-wrap items-center gap-1.5">
                               {aktivitasEv && (
                                 <span
-                                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold font-mono ${
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold font-mono ${
                                     aktivitasEv.tone === "loading"
                                       ? "bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-900/50"
                                       : aktivitasEv.tone === "unloading"
@@ -235,21 +232,30 @@ export function VehicleHistoryModal({
                                   <Box className="h-3 w-3" /> {aktivitasEv.label}
                                 </span>
                               )}
-                              {ev.plat_nomor ? (
-                                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-900/20 dark:text-emerald-400 font-mono">
-                                  📋 {ev.plat_nomor}
+                              {ev.status_muatan &&
+                                ev.status_muatan.trim() !== "" &&
+                                ev.status_muatan.trim() !== "-" && (
+                                  <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-mono text-slate-700 dark:border-[#2e2e25] dark:bg-[#1a1a14] dark:text-slate-300">
+                                    Muatan: {ev.status_muatan}
+                                  </span>
+                                )}
+                              <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-mono text-indigo-700 dark:border-indigo-900/50 dark:bg-indigo-950/30 dark:text-indigo-300">
+                                Akurasi {Math.round(Number(ev.confidence || 0) * 100)}%
+                              </span>
+                              {ev.plat_nomor && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-900/20 dark:text-emerald-400 font-mono">
+                                  {ev.plat_nomor}
                                   {Number(ev.plat_confidence) > 0 && (
                                     <span className="opacity-70">
                                       ({Math.round((ev.plat_confidence ?? 0) * 100)}%)
                                     </span>
                                   )}
                                 </span>
-                              ) : ev.kamera_nama === "Loading Kiri" ? null : (
-                                <span className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2 py-0.5 text-[10px] font-semibold text-gray-500 dark:border-gray-700 dark:bg-gray-800/50 dark:text-gray-400 font-mono">
-                                  <AlertCircle className="h-3 w-3" /> Plat tidak terdeteksi
-                                </span>
                               )}
                             </div>
+                            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                              {generateAutoDescription(ev)}
+                            </p>
                           </div>
                         </div>
                       </li>

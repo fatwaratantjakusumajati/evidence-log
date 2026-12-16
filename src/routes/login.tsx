@@ -62,72 +62,72 @@ function LoginPage() {
       </div>
 
       {/* Login Card */}
-      <div className="viewfinder relative w-full max-w-sm rounded-3xl p-8 bg-[linear-gradient(145deg,#eef1f6,#d8dde6)] shadow-[20px_20px_60px_rgba(0,0,0,0.35)_-12px_-12px_30px_rgba(255,255,255,0.5)]">
-        <span className="vf-tr" />
-        <span className="vf-bl" />
-        <div className="mb-3 flex items-center justify-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-[#4338ca] animate-pulse" />
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">
-            Akses Sistem
+      <div className="relative w-full max-w-sm rounded-2xl border border-white/15 bg-[#13130e]/85 p-8 text-slate-100 shadow-2xl backdrop-blur-xl">
+        <div className="mb-4 flex items-center justify-center gap-2">
+          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300">
+            Warehouse Intelligence · Akses Sistem
           </span>
         </div>
         <div className="flex flex-col items-center">
-          <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-[linear-gradient(145deg,#e2e6ed,#f4f6f9)] shadow-[inset_4px_4px_8px_rgba(0,0,0,0.08)_-4px_-4px_8px_rgba(255,255,255,0.7)]">
-            <User className="h-7 w-7 text-slate-800" />
+          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-indigo-400/30 bg-indigo-500/15 text-indigo-300 shadow-inner">
+            <User className="h-6 w-6" />
           </div>
-          <h1 className="text-2xl font-bold text-slate-900 font-space">Welcome Back!</h1>
-          <p className="mt-1 text-sm text-slate-700">Masuk untuk melanjutkan</p>
+          <h1 className="text-2xl font-bold text-white font-space">Masuk ke Control Room</h1>
+          <p className="mt-1 text-xs text-slate-400">
+            Pantau aktivitas kendaraan, PO, & kamera secara real-time
+          </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-7 flex flex-col gap-5">
+        <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
           {/* Username Field */}
-          <div className="flex items-center gap-3 rounded-xl px-4 py-3 bg-[linear-gradient(145deg,#d8dde6,#eef1f6)] shadow-[inset_3px_3px_6px_rgba(0,0,0,0.1)_-3px_-3px_6px_rgba(255,255,255,0.6)]">
-            <User className="h-5 w-5 text-slate-500" />
+          <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 transition-colors focus-within:border-indigo-400/60 focus-within:bg-white/10">
+            <User className="h-4 w-4 shrink-0 text-slate-400" />
             <input
               type="text"
               placeholder="Username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full bg-transparent focus:outline-none text-[#0f172a]"
+              className="w-full bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none"
               disabled={isLoading}
               autoComplete="username"
             />
           </div>
 
           {/* Password Field */}
-          <div className="flex items-center gap-3 rounded-xl px-4 py-3 bg-[linear-gradient(145deg,#d8dde6,#eef1f6)] shadow-[inset_3px_3px_6px_rgba(0,0,0,0.1)_-3px_-3px_6px_rgba(255,255,255,0.6)]">
-            <Lock className="h-5 w-5 text-slate-500" />
+          <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 transition-colors focus-within:border-indigo-400/60 focus-within:bg-white/10">
+            <Lock className="h-4 w-4 shrink-0 text-slate-400" />
             <input
               type={showPassword ? "text" : "password"}
               placeholder="Password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full bg-transparent focus:outline-none text-[#0f172a]"
+              className="w-full bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none"
               disabled={isLoading}
               autoComplete="current-password"
             />
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
-              className="shrink-0 text-slate-500 hover:text-slate-800 transition-colors"
+              className="shrink-0 text-slate-400 hover:text-white transition-colors"
               tabIndex={-1}
             >
               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
 
-          {/* Submit Button*/}
+          {/* Submit Button */}
           <button
             type="submit"
             disabled={isLoading}
-            className="mt-2 flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold font-space text-indigo-900 transition-all active:scale-[0.98] hover:scale-[1.01] disabled:opacity-60 disabled:cursor-not-allowed bg-[linear-gradient(145deg,#dfe1f7,#c2c6ee)] shadow-[5px_5px_12px_rgba(0,0,0,0.15)_-5px_-5px_12px_rgba(255,255,255,0.6)]"
+            className="mt-2 flex items-center justify-center gap-2 rounded-xl bg-[#4338ca] py-3 text-sm font-semibold font-space text-white shadow-lg shadow-indigo-950/50 transition-all hover:bg-[#3730a3] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isLoading ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" /> Memproses...
               </>
             ) : (
-              "Sign In"
+              "Masuk"
             )}
           </button>
         </form>

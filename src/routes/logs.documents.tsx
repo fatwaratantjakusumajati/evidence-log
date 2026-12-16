@@ -821,6 +821,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
   const [uploading, setUploading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const [tipe, setTipe] = useState<"" | "Lokal" | "Non Lokal">("");
   const [ekspedisi, setEkspedisi] = useState("");
   const [tanggal, setTanggal] = useState(todayLocalYmd);
   const [jumlahPallet, setJumlahPallet] = useState("");
@@ -862,11 +863,12 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
   };
 
   const submit = async () => {
-    if (!file || !validPallet || !tanggal) return;
+    if (!file || !validPallet || !tanggal || !tipe) return;
     setUploading(true);
     try {
       const body = new FormData();
       body.append("file", file);
+      body.append("tipe", tipe);
       body.append("jumlah_pallet", String(nPallet));
       if (gabung.length) body.append("gabung_ke", gabung.join(","));
       if (ekspedisi.trim()) body.append("ekspedisi", ekspedisi.trim());
@@ -948,6 +950,32 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
         <legend className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
           Info pengiriman
         </legend>
+        <div className="space-y-1">
+          <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+            Tipe<span className="text-red-500"> *</span>
+          </span>
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Tipe">
+            {(["Lokal", "Non Lokal"] as const).map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                role="radio"
+                aria-checked={tipe === opt}
+                onClick={() => setTipe(opt)}
+                className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                  tipe === opt
+                    ? "border-[#4338ca] bg-indigo-50 text-[#4338ca] dark:bg-indigo-500/10 dark:text-indigo-300"
+                    : "border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-[#2e2e25] dark:text-slate-200 dark:hover:bg-[#22221a]/50"
+                }`}
+              >
+                {opt}
+              </button>
+            ))}
+          </div>
+          <span className="block text-xs text-slate-500 dark:text-slate-400">
+            Menentukan tab Google Sheet tujuan.
+          </span>
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Ekspedisi" hint="Tidak tertulis di PO, isi manual.">
             <input
@@ -1016,7 +1044,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
         <Button
           variant="primary"
           onClick={submit}
-          disabled={!file || !validPallet || !tanggal}
+          disabled={!file || !validPallet || !tanggal || !tipe}
           loading={uploading}
         >
           {!uploading && <Upload className="h-4 w-4" />}

@@ -265,7 +265,7 @@ function buildNotificationFromPayload(
 
 function NotFoundComponent() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 ox-4 text-center dark:bg-slate-950">
+    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 px-4 text-center dark:bg-[#13130e]">
       <div className="rounded-full bg-slate-100 p-4 dark:bg-[#1a1a14]">
         <SearchX className="h-8 w-8 text-slate-400" />
       </div>
@@ -277,7 +277,7 @@ function NotFoundComponent() {
       </p>
       <a
         href="/dashboard"
-        className="mt-2 inline-flex items-center gap-2 rounded-md bg-[#4338ca] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#3730a3]"
+        className="mt-2 inline-flex items-center gap-2 rounded-lg bg-[#4338ca] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#3730a3]"
       >
         <Home className="h-4 w-4" /> Kembali ke Dashboard
       </a>
@@ -286,19 +286,24 @@ function NotFoundComponent() {
 }
 function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   return (
-    <div className="mt-2 flex items-center gap-3">
-      <button
-        onClick={reset}
-        className="inline-flex items-center gap-2 rounded-md bg-[#4338ca] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#3730a3]"
-      >
-        <RefreshCw className="h-4 w-4" /> Coba Lagi
-      </button>
-      <a
-        href="/dashboard"
-        className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-5 py-2.5 text sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#2e2e25] dark:text-slate-200 dark:hover:bg-[#1a1a14]"
-      >
-        <Home className="h-4 w-4" /> Dashboard
-      </a>
+    <div className="flex min-h-[50vh] flex-col items-center justify-center gap-4 px-4 text-center">
+      <p className="text-sm text-slate-500 dark:text-slate-400">
+        {error?.message || "Terjadi kesalahan saat memuat halaman."}
+      </p>
+      <div className="flex items-center gap-3">
+        <button
+          onClick={reset}
+          className="inline-flex items-center gap-2 rounded-lg bg-[#4338ca] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#3730a3]"
+        >
+          <RefreshCw className="h-4 w-4" /> Coba Lagi
+        </button>
+        <a
+          href="/dashboard"
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#2e2e25] dark:text-slate-200 dark:hover:bg-[#1a1a14]"
+        >
+          <Home className="h-4 w-4" /> Dashboard
+        </a>
+      </div>
     </div>
   );
 }
@@ -356,43 +361,6 @@ function RootShell({ children }: { children: ReactNode }) {
     <html lang="id">
       <head>
         <HeadContent />
-        <style>{`
-body {
-  font-family: 'IBM Plex Sans', sans-serif;
-  --background: #f8fafc;
-  --foreground: #1e293b;
-  margin: 0;
-  padding: 0;
-  transition: background-color 0.3s ease, color 0.3s ease;
-}
-h1, h2, h3, h4, h5, h6 {
-  font-family: 'Space Grotesk', sans-serif;
-  color: #0f172a;
-}
-code, pre, .mono, .timestamp, .data-value, .plate-number {
-  font-family: 'IBM Plex Mono', monospace;
-  letter-spacing: -0.02em;
-}
-.dark body {
-  background-color: #13130e;
-  color: #cbd5e1;
-}
-.dark h1, .dark h2, .dark h3, .dark h4, .dark h5, .dark h6 {
-  color: #e2e8f0;
-}
-.dark .bg-white, .dark .bg-[#ffffff] {
-  background-color: #1a1a14 !important;
-}
-.dark .border-[#e2e8f0], .dark .border-slate-200 {
-  border-color: #2e2e25 !important;
-}
-.dark .text-[#64748b] {
-  color: #94a3b8 !important;
-}
-.dark button.bg-emerald-700 { background-color: #4338ca !important; }
-.dark button.bg-red-600 { background-color: #dc2626 !important; }
-.dark button.bg-green-600 { background-color: #16a34a !important; }
-        `}</style>
       </head>
       <body>
         <ThemeProvider defaultTheme="system" storageKey="vite-ui-theme">
@@ -401,80 +369,6 @@ code, pre, .mono, .timestamp, .data-value, .plate-number {
         </ThemeProvider>
       </body>
     </html>
-  );
-}
-
-// --- BREADCRUMB (Tidak Berubah) ---
-function BreadcrumbNav() {
-  const location = useLocation();
-  const pathSegments = location.pathname.split("/").filter((seg) => seg !== "");
-
-  const getLabel = (segment: string) => {
-    if (segment === "dashboard") return "Dashboard";
-    if (segment === "vehicles") return "Kendaraan";
-    if (segment === "cameras") return "Kamera";
-    if (segment === "tracking") return "Tracking PO";
-    if (segment === "documents") return "Dokumen";
-    if (segment === "settings") return "Pengaturan";
-    if (segment === "live") return "Live Feed";
-    if (!isNaN(Number(segment))) return "Detail";
-    return segment.charAt(0).toUpperCase() + segment.slice(1);
-  };
-
-  const breadcrumbItems: { label: string; path: string }[] = [];
-  if (location.pathname !== "/") {
-    breadcrumbItems.push({ label: "Dashboard", path: "/dashboard" });
-  } else {
-    breadcrumbItems.push({ label: "Home", path: "/" });
-  }
-
-  if (pathSegments.length > 0) {
-    if (pathSegments[0] === "dashboard") {
-      // Sudah ditambahkan
-    } else if (pathSegments[0] === "logs") {
-      if (pathSegments.length >= 2) {
-        const lastSegment = pathSegments[pathSegments.length - 1];
-        breadcrumbItems.push({ label: getLabel(lastSegment), path: "/" + pathSegments.join("/") });
-      } else {
-        breadcrumbItems.push({ label: "Logs", path: "/logs" });
-      }
-    } else {
-      pathSegments.forEach((seg, index) => {
-        const url = "/" + pathSegments.slice(0, index + 1).join("/");
-        breadcrumbItems.push({ label: getLabel(seg), path: url });
-      });
-    }
-  }
-
-  return (
-    <Breadcrumb>
-      <BreadcrumbList>
-        {breadcrumbItems.map((item, index) => {
-          const isLast = index === breadcrumbItems.length - 1;
-          return (
-            <div key={item.path} className="flex items-center">
-              {index > 0 && <BreadcrumbSeparator />}
-              <BreadcrumbItem>
-                {isLast ? (
-                  <BreadcrumbPage className="font-space font-semibold text-lg text-slate-800 dark:text-slate-100">
-                    {item.label}
-                  </BreadcrumbPage>
-                ) : (
-                  <BreadcrumbLink asChild>
-                    <Link
-                      to={item.path}
-                      className="text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors text-sm"
-                    >
-                      {item.label}
-                    </Link>
-                  </BreadcrumbLink>
-                )}
-              </BreadcrumbItem>
-            </div>
-          );
-        })}
-      </BreadcrumbList>
-    </Breadcrumb>
   );
 }
 
@@ -676,7 +570,12 @@ function RootComponent() {
     return () => window.removeEventListener("error", handleAuthError);
   }, []);
 
-  const showGlobalHeader = location.pathname !== "/" && location.pathname !== "/login";
+  const [showSessionExpiredModal, setShowSessionExpiredModal] = useState(false);
+  const openDateModal = (type: "daily" | "weekly" | "monthly") => {
+    setReportType(type);
+    setDateModalOpen(true);
+    setReportDropdownOpen(false);
+  };
 
   // Buka modal dengan tipe laporan
   const openDateModal = (type: "daily" | "weekly" | "monthly") => {
@@ -1111,32 +1010,47 @@ function SidebarNav({
       </Link>
 
       {/* Nav vertikal */}
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-        {navItems.map((item) => {
-          const isActive = location.pathname === item.to;
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.to}
-              to={item.to}
-              className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium tracking-wide transition-colors ${
-                isActive
-                  ? "bg-indigo-50 text-indigo-800 dark:bg-indigo-500/15 dark:text-[#818cf8]"
-                  : "text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#22221a] hover:text-slate-800 dark:hover:text-slate-200"
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {item.label}
-            </Link>
-          );
-        })}
+      <nav className="flex-1 overflow-y-auto px-3 py-4">
+        <p className="px-3 pb-2 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          Pemantauan
+        </p>
+        <div className="space-y-1">
+          {navItems.map((item) => {
+            const isActive = location.pathname === item.to;
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                className={`group relative flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-all ${
+                  isActive
+                    ? "bg-indigo-50/90 text-indigo-700 dark:bg-indigo-500/15 dark:text-[#818cf8] font-semibold"
+                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-[#22221a] hover:text-slate-900 dark:hover:text-slate-200"
+                }`}
+              >
+                {isActive && (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#4338ca] dark:bg-[#818cf8]" />
+                )}
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </div>
       </nav>
 
       {/* Bagian bawah: Pengaturan, Report, status LIVE, notifikasi, tema, logout */}
-      <div className="border-t dark:border-[#22221a] border-[#e2e8f0] px-3 py-3 space-y-2 shrink-0">
+      <div className="border-t dark:border-[#2e2e25] border-slate-200 px-3 py-3 space-y-2 shrink-0">
+        <p className="px-1 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          Sistem & Ekspor
+        </p>
         <Link
           to="/settings"
-          className="flex items-center gap-2 rounded-md dark:bg-[#22221a]/50 bg-[#eef2ff] px-3 py-2 text-xs font-medium dark:text-slate-300 text-[#4338ca] hover:dark:bg-[#22221a] hover:bg-[#e0e7ff] transition-all border dark:border-[#3730a3] border-transparent"
+          className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-all border ${
+            location.pathname === "/settings"
+              ? "bg-indigo-600 text-white border-indigo-600"
+              : "dark:bg-[#1a1a14] bg-slate-50 dark:text-slate-200 text-slate-700 hover:dark:bg-[#22221a] hover:bg-slate-100 dark:border-[#2e2e25] border-slate-200"
+          }`}
         >
           <Settings className="h-3.5 w-3.5" /> Pengaturan
         </Link>
@@ -1145,9 +1059,9 @@ function SidebarNav({
         <div className="relative" ref={reportDropdownRef}>
           <button
             onClick={() => setReportDropdownOpen(!reportDropdownOpen)}
-            className="w-full flex items-center gap-2 rounded-md dark:bg-[#22221a]/50 bg-[#eef2ff] px-3 py-2 text-xs font-medium dark:text-slate-300 text-[#4338ca] hover:dark:bg-[#22221a] hover:bg-[#e0e7ff] transition-all border dark:border-[#3730a3] border-transparent"
+            className="w-full flex items-center gap-2 rounded-lg dark:bg-[#1a1a14] bg-slate-50 px-3 py-2 text-xs font-medium dark:text-slate-200 text-slate-700 hover:dark:bg-[#22221a] hover:bg-slate-100 transition-all border dark:border-[#2e2e25] border-slate-200"
           >
-            <Folder className="h-3.5 w-3.5" /> Report
+            <Folder className="h-3.5 w-3.5 text-[#4338ca] dark:text-[#818cf8]" /> Report
             <ChevronDown
               className={`h-3.5 w-3.5 ml-auto transition-transform ${reportDropdownOpen ? "rotate-180" : ""}`}
             />
@@ -1156,31 +1070,36 @@ function SidebarNav({
         </div>
 
         {/* Status live/offline SSE */}
-        <div className="flex items-center gap-2 px-1 py-1">
-          <div
-            className={`h-2.5 w-2.5 rounded-full ${
-              sseStatus === "online"
-                ? "dark:bg-[#22c55e] bg-[#22c55e] animate-pulse dark:shadow-[0_0_10px_rgba(34,197,94,0.4)] shadow-[0_0_10px_rgba(34,197,94,0.4)]"
-                : sseStatus === "offline"
-                  ? "dark:bg-[#ef4444] bg-[#ef4444] dark:shadow-[0_0_10px_rgba(239,68,68,0.4)] shadow-[0_0_10px_rgba(239,68,68,0.4)]"
-                  : "border-2 dark:border-slate-400 border-slate-600 border-t-transparent animate-spin"
-            }`}
-          />
-          <span
-            className={`text-xs font-mono font-medium ${
-              sseStatus === "online"
-                ? "dark:text-[#22c55e] text-[#22c55e]"
-                : sseStatus === "offline"
-                  ? "dark:text-[#ef4444] text-[#ef4444]"
-                  : "dark:text-slate-400 text-[#64748b]"
-            }`}
-          >
-            {sseStatus === "online"
-              ? "LIVE"
-              : sseStatus === "offline"
-                ? "OFFLINE"
-                : "CONNECTING..."}
+        <div className="flex items-center justify-between rounded-lg border border-slate-200/80 dark:border-[#2e2e25] bg-slate-50/70 dark:bg-[#1a1a14] px-2.5 py-1.5">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            Stream
           </span>
+          <div className="flex items-center gap-1.5">
+            <div
+              className={`h-2 w-2 rounded-full ${
+                sseStatus === "online"
+                  ? "bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(34,197,94,0.5)]"
+                  : sseStatus === "offline"
+                    ? "bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]"
+                    : "border-2 border-slate-400 border-t-transparent animate-spin"
+              }`}
+            />
+            <span
+              className={`text-[11px] font-mono font-semibold ${
+                sseStatus === "online"
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : sseStatus === "offline"
+                    ? "text-red-600 dark:text-red-400"
+                    : "text-slate-500 dark:text-slate-400"
+              }`}
+            >
+              {sseStatus === "online"
+                ? "LIVE"
+                : sseStatus === "offline"
+                  ? "OFFLINE"
+                  : "CONNECTING"}
+            </span>
+          </div>
         </div>
 
         {/* Notifikasi, tema, logout */}
