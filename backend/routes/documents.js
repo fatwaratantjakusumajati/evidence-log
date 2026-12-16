@@ -192,12 +192,13 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
       fs.writeFileSync(file_path, req.file.buffer);
     }
 
-    // --- UPSERT: kalau PO ini sudah pernah dikirim dari sheet, perbarui dokumen lama ---
+    // --- UPSERT: kalau PO ini sudah pernah dikirim dari sheet (dan bukan duplikat), perbarui dokumen lama ---
     let existing = null;
     if (po_no) {
       const q = await pool.query(
         `SELECT id, file_path FROM documents
-          WHERE po_number = $1 AND uploaded_by = $2 ORDER BY id LIMIT 1`,
+          WHERE po_number = $1 AND uploaded_by = $2 AND duplicate_of IS NULL
+          ORDER BY id LIMIT 1`,
         [po_no, uploaded_by],
       );
       existing = q.rows[0] || null;
@@ -242,10 +243,13 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
     }
 
     // Insert baru. po_number langsung diisi supaya edit berikutnya bisa dikenali,
-    // kecuali sudah dipakai dokumen lain (biar cek duplikat di /ingest/aruco tetap jalan).
+    // kecuali sudah dipakai dokumen aktif lain (biar cek duplikat di /ingest/aruco tetap jalan).
     let poForInsert = null;
     if (po_no) {
-      const c = await pool.query(`SELECT 1 FROM documents WHERE po_number = $1 LIMIT 1`, [po_no]);
+      const c = await pool.query(
+        `SELECT 1 FROM documents WHERE po_number = $1 AND duplicate_of IS NULL LIMIT 1`,
+        [po_no],
+      );
       if (!c.rows.length) poForInsert = po_no;
     }
 
@@ -314,9 +318,11 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
     }
     if (!poNumber) return res.status(400).json({ error: "po_number kosong" });
 
-    // 1) PO ganda -> jangan alokasikan marker, tandai sebagai duplikat
+    // 1) PO ganda (abaikan baris yang berstatus duplikat) -> jangan alokasikan marker, tandai sebagai duplikat
     const dup = await pool.query(
-      `SELECT id FROM documents WHERE po_number = $1 AND id <> $2 ORDER BY id LIMIT 1`,
+      `SELECT id FROM documents
+        WHERE po_number = $1 AND id <> $2 AND duplicate_of IS NULL
+        ORDER BY id LIMIT 1`,
       [poNumber, documentId],
     );
     if (dup.rows.length) {
@@ -354,7 +360,7 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
         const tambahan = await alokasiPallet(client, documentId, jumlah - baru.length, baru.length + 1);
         baru = [...baru, ...tambahan];
       }
-      await client.query(`UPDATE documents SET po_number = $1 WHERE id = $2`, [
+      await client.query(`UPDATE documents SET po_number = $1, duplicate_of = NULL WHERE id = $2`, [
         poNumber,
         documentId,
       ]);
@@ -701,7 +707,7 @@ router.patch("/:id", express.json(), async (req, res) => {
 
       if (poBaru && poBaru !== doc.rows[0].po_number) {
         const dup = await client.query(
-          `SELECT id FROM documents WHERE po_number = $1 AND id <> $2 LIMIT 1`,
+          `SELECT id FROM documents WHERE po_number = $1 AND id <> $2 AND duplicate_of IS NULL LIMIT 1`,
           [poBaru, id],
         );
         if (dup.rows.length) {
@@ -918,9 +924,21 @@ router.delete("/:id/gabung/:palletId", async (req, res) => {
 router.delete("/:id", requireAdmin, async (req, res) => {
   try {
     const docId = Number(req.params.id);
-    // Pallet yang masih dipakai PO lain: serahkan ke PO lain, JANGAN dilepas.
-    // Pallet yang hanya milik dokumen ini: dilepas (nomor TIDAK langsung bebas karena stiker masih menempel).
-    await withTx(async (client) => {
+    const deleted = await withTx(async (client) => {
+      const check = await client.query(
+        `SELECT file_path FROM documents WHERE id = $1 FOR UPDATE`,
+        [docId],
+      );
+      if (!check.rows.length) return null;
+
+      // Lepas referensi duplicate_of dari dokumen duplikat agar tidak kena FK constraint
+      await client.query(
+        `UPDATE documents SET duplicate_of = NULL, po_number = NULL WHERE duplicate_of = $1`,
+        [docId],
+      );
+
+      // Pallet yang masih dipakai PO lain: serahkan ke PO lain, JANGAN dilepas.
+      // Pallet yang hanya milik dokumen ini: dilepas (nomor TIDAK langsung bebas karena stiker masih menempel).
       const linked = await client.query(
         `SELECT pd.pallet_id, p.document_id AS pembuat, p.status
            FROM pallet_documents pd JOIN document_pallets p ON p.id = pd.pallet_id
@@ -939,24 +957,32 @@ router.delete("/:id", requireAdmin, async (req, res) => {
               lain.rows[0].document_id,
             ]);
           }
+        } else {
           await client.query(
-            `DELETE FROM pallet_documents WHERE pallet_id = $1 AND document_id = $2`,
-            [row.pallet_id, docId],
-          );
-        } else if (row.status === "ACTIVE") {
-          await client.query(
-            `UPDATE document_pallets SET status = 'RELEASED', released_at = now() WHERE id = $1`,
+            `UPDATE document_pallets
+                SET status = CASE WHEN status = 'ACTIVE' THEN 'RELEASED' ELSE status END,
+                    released_at = COALESCE(released_at, now()),
+                    document_id = NULL
+              WHERE id = $1`,
             [row.pallet_id],
           );
         }
+        await client.query(
+          `DELETE FROM pallet_documents WHERE pallet_id = $1 AND document_id = $2`,
+          [row.pallet_id, docId],
+        );
       }
+
+      const result = await client.query(`DELETE FROM documents WHERE id = $1 RETURNING file_path`, [
+        docId,
+      ]);
+      return result.rows[0];
     });
-    const result = await pool.query(`DELETE FROM documents WHERE id = $1 RETURNING file_path`, [
-      docId,
-    ]);
-    if (!result.rows.length) return res.status(404).json({ error: "Dokumen tidak ditemukan" });
-    const { file_path } = result.rows[0];
+
+    if (!deleted) return res.status(404).json({ error: "Dokumen tidak ditemukan" });
+    const { file_path } = deleted;
     if (file_path && fs.existsSync(file_path)) fs.unlinkSync(file_path);
+    logger.info(`🗑️ Dokumen #${docId} dihapus`);
     res.json({ success: true });
   } catch (err) {
     sendServerError(res, err, "DELETE /api/documents/:id");
