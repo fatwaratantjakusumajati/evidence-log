@@ -571,11 +571,6 @@ function RootComponent() {
   }, []);
 
   const [showSessionExpiredModal, setShowSessionExpiredModal] = useState(false);
-  const openDateModal = (type: "daily" | "weekly" | "monthly") => {
-    setReportType(type);
-    setDateModalOpen(true);
-    setReportDropdownOpen(false);
-  };
 
   // Buka modal dengan tipe laporan
   const openDateModal = (type: "daily" | "weekly" | "monthly") => {
@@ -637,7 +632,6 @@ function RootComponent() {
     }
   };
 
-  const [showSessionExpiredModal, setShowSessionExpiredModal] = useState(false);
   return (
     <QueryClientProvider client={queryClient}>
       <div className="min-h-screen flex flex-col lg:flex-row transition-colors">
