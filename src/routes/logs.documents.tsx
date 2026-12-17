@@ -1248,16 +1248,24 @@ export const Route = createFileRoute("/logs/documents")({
   component: DocumentsPage,
 });
 
-type SortField = "upcoming" | "tanggal_kedatangan" | "created_at";
+type SortKey =
+  | "jenis_dokumen"
+  | "judul"
+  | "po_number"
+  | "ekspedisi"
+  | "tanggal_kedatangan"
+  | "aruco"
+  | "created_at";
+type SortField = "upcoming" | SortKey;
 type SortDir = "asc" | "desc";
 
-const COLUMNS: { label: string; sortKey?: "tanggal_kedatangan" | "created_at" }[] = [
-  { label: "Jenis" },
-  { label: "Judul / Ringkasan" },
-  { label: "No. PO" },
-  { label: "Ekspedisi" },
+const COLUMNS: { label: string; sortKey: SortKey }[] = [
+  { label: "Jenis", sortKey: "jenis_dokumen" },
+  { label: "Judul / Ringkasan", sortKey: "judul" },
+  { label: "No. PO", sortKey: "po_number" },
+  { label: "Ekspedisi", sortKey: "ekspedisi" },
   { label: "Tgl Kedatangan", sortKey: "tanggal_kedatangan" },
-  { label: "ArUco" },
+  { label: "ArUco", sortKey: "aruco" },
   { label: "Tanggal Masuk", sortKey: "created_at" },
 ];
 
@@ -1365,14 +1373,7 @@ function DocumentsPage() {
     setPage(1);
   };
 
-  const handleSortFieldChange = (field: SortField) => {
-    setSortBy(field);
-    if (field === "created_at") setSortDir("desc");
-    else setSortDir("asc");
-    setPage(1);
-  };
-
-  const toggleColumnSort = (colKey: "tanggal_kedatangan" | "created_at") => {
+  const toggleColumnSort = (colKey: SortKey) => {
     if (sortBy === colKey) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
@@ -1382,11 +1383,9 @@ function DocumentsPage() {
     setPage(1);
   };
 
-  const applySortDirection = (dir: SortDir) => {
-    if (sortBy === "upcoming") {
-      setSortBy("tanggal_kedatangan");
-    }
-    setSortDir(dir);
+  const resetSortDefault = () => {
+    setSortBy("upcoming");
+    setSortDir("asc");
     setPage(1);
   };
 
@@ -1494,50 +1493,16 @@ function DocumentsPage() {
               className={`${inputCls} w-auto`}
             />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={sortBy}
-              onChange={(e) => handleSortFieldChange(e.target.value as SortField)}
-              aria-label="Urutkan berdasarkan"
-              className={`${inputCls} w-auto`}
+          {sortBy !== "upcoming" && (
+            <Button
+              variant="outline"
+              onClick={resetSortDefault}
+              title="Kembali ke urutan default (kedatangan terdekat)"
+              className="!px-3 !py-2 text-xs"
             >
-              <option value="upcoming">Urutan: Kedatangan Terdekat (Default)</option>
-              <option value="tanggal_kedatangan">Urutan: Tanggal Kedatangan</option>
-              <option value="created_at">Urutan: Tanggal Masuk</option>
-            </select>
-            <div
-              className={`inline-flex overflow-hidden rounded-md border ${borderCls} bg-white dark:bg-[#13130e]`}
-              role="group"
-              aria-label="Arah urutan"
-            >
-              <button
-                type="button"
-                onClick={() => applySortDirection("asc")}
-                title="Urutkan Ascending (terlama / terkecil ke terbaru)"
-                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono font-medium transition-colors ${
-                  sortBy !== "upcoming" && sortDir === "asc"
-                    ? "bg-[#4338ca] text-white"
-                    : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-[#22221a]"
-                }`}
-              >
-                <ArrowUp className="h-3.5 w-3.5" />
-                Ascending
-              </button>
-              <button
-                type="button"
-                onClick={() => applySortDirection("desc")}
-                title="Urutkan Descending (terbaru / terbesar ke terlama)"
-                className={`inline-flex items-center gap-1.5 border-l ${borderCls} px-3 py-2 text-xs font-mono font-medium transition-colors ${
-                  sortBy !== "upcoming" && sortDir === "desc"
-                    ? "bg-[#4338ca] text-white"
-                    : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-[#22221a]"
-                }`}
-              >
-                <ArrowDown className="h-3.5 w-3.5" />
-                Descending
-              </button>
-            </div>
-          </div>
+              Reset Urutan
+            </Button>
+          )}
           <Button type="submit" variant="primary" className="ml-auto">
             <Search className="h-4 w-4" /> Cari
           </Button>
@@ -1565,34 +1530,38 @@ function DocumentsPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className={`border-b bg-slate-50 dark:bg-[#13130e] ${borderCls}`}>
-                  {COLUMNS.map((c) =>
-                    c.sortKey ? (
+                  {COLUMNS.map((c) => {
+                    const active = sortBy === c.sortKey;
+                    const isDefaultArrival =
+                      sortBy === "upcoming" && c.sortKey === "tanggal_kedatangan";
+                    return (
                       <th key={c.label} className={thCls}>
                         <button
                           type="button"
-                          onClick={() => toggleColumnSort(c.sortKey!)}
-                          className={`inline-flex items-center gap-1 uppercase tracking-wider transition-colors hover:text-slate-800 dark:hover:text-slate-200 ${
-                            sortBy === c.sortKey ? "text-[#4338ca] dark:text-[#818cf8]" : ""
+                          onClick={() => toggleColumnSort(c.sortKey)}
+                          title={`Urutkan ${c.label} (${active && sortDir === "asc" ? "Descending" : "Ascending"})`}
+                          className={`inline-flex items-center gap-1.5 whitespace-nowrap uppercase tracking-wider transition-colors hover:text-slate-800 dark:hover:text-slate-200 ${
+                            active || isDefaultArrival
+                              ? "text-[#4338ca] dark:text-[#818cf8]"
+                              : ""
                           }`}
                         >
                           <span>{c.label}</span>
-                          {sortBy === c.sortKey ? (
+                          {active ? (
                             sortDir === "asc" ? (
                               <ArrowUp className="h-3.5 w-3.5" />
                             ) : (
                               <ArrowDown className="h-3.5 w-3.5" />
                             )
                           ) : (
-                            <ArrowUpDown className="h-3 w-3 opacity-50" />
+                            <ArrowUpDown
+                              className={`h-3.5 w-3.5 ${isDefaultArrival ? "opacity-90" : "opacity-45"}`}
+                            />
                           )}
                         </button>
                       </th>
-                    ) : (
-                      <th key={c.label} className={thCls}>
-                        {c.label}
-                      </th>
-                    ),
-                  )}
+                    );
+                  })}
                   <th className={`${thCls} text-right`}>Aksi</th>
                 </tr>
               </thead>

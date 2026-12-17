@@ -549,21 +549,27 @@ router.post("/upload", upload.single("file"), async (req, res) => {
   }
 });
 
+const SORT_COLUMN_SQL = {
+  jenis_dokumen: (dir) => `LOWER(NULLIF(TRIM(jenis_dokumen), '')) ${dir} NULLS LAST, created_at DESC`,
+  judul: (dir) => `LOWER(NULLIF(TRIM(judul), '')) ${dir} NULLS LAST, created_at DESC`,
+  po_number: (dir) => `LOWER(NULLIF(TRIM(po_number), '')) ${dir} NULLS LAST, created_at DESC`,
+  ekspedisi: (dir) => `LOWER(NULLIF(TRIM(ekspedisi), '')) ${dir} NULLS LAST, created_at DESC`,
+  tanggal_kedatangan: (dir) => `tanggal_kedatangan ${dir} NULLS LAST, created_at DESC`,
+  aruco: (dir) =>
+    `(SELECT MIN(p.aruco_id) FROM pallet_documents pd JOIN document_pallets p ON p.id = pd.pallet_id WHERE pd.document_id = documents.id AND p.status = 'ACTIVE') ${dir} NULLS LAST, created_at DESC`,
+  created_at: (dir) => `created_at ${dir}, id ${dir}`,
+};
+
 // Susun klausa ORDER BY untuk GET /api/documents.
 // Default ("upcoming"): kedatangan hari ini & mendatang paling dekat di atas,
 // lalu yang sudah lewat tanggal kedatangan di bawah (paling baru lewat dulu),
 // dan tanggal kedatangan kosong (NULL) paling akhir.
 function buildDocumentOrderBy({ sortBy, sortDir, hasSearch }) {
   const dir = String(sortDir || "").toLowerCase() === "desc" ? "DESC" : "ASC";
+  const columnBuilder = SORT_COLUMN_SQL[sortBy];
 
-  if (sortBy === "tanggal_kedatangan") {
-    const base = `tanggal_kedatangan ${dir} NULLS LAST, created_at DESC`;
-    return hasSearch ? `${base}, rank DESC` : base;
-  }
-
-  if (sortBy === "created_at") {
-    const createdDir = String(sortDir || "").toLowerCase() === "asc" ? "ASC" : "DESC";
-    const base = `created_at ${createdDir}, id ${createdDir}`;
+  if (columnBuilder) {
+    const base = columnBuilder(dir);
     return hasSearch ? `${base}, rank DESC` : base;
   }
 
