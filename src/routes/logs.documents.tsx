@@ -1382,13 +1382,11 @@ function DocumentsPage() {
     setPage(1);
   };
 
-  const toggleSortDirection = () => {
+  const applySortDirection = (dir: SortDir) => {
     if (sortBy === "upcoming") {
       setSortBy("tanggal_kedatangan");
-      setSortDir("asc");
-    } else {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     }
+    setSortDir(dir);
     setPage(1);
   };
 
@@ -1503,37 +1501,42 @@ function DocumentsPage() {
               aria-label="Urutkan berdasarkan"
               className={`${inputCls} w-auto`}
             >
-              <option value="upcoming">Urutan: Kedatangan Terdekat</option>
+              <option value="upcoming">Urutan: Kedatangan Terdekat (Default)</option>
               <option value="tanggal_kedatangan">Urutan: Tanggal Kedatangan</option>
               <option value="created_at">Urutan: Tanggal Masuk</option>
             </select>
-            <Button
-              variant="outline"
-              onClick={toggleSortDirection}
-              title={
-                sortBy === "upcoming"
-                  ? "Ubah ke urutan Ascending / Descending berdasarkan Tanggal Kedatangan"
-                  : `Ubah ke ${sortDir === "asc" ? "Descending" : "Ascending"}`
-              }
-              className="!px-3 !py-2 font-mono text-xs"
+            <div
+              className={`inline-flex overflow-hidden rounded-md border ${borderCls} bg-white dark:bg-[#13130e]`}
+              role="group"
+              aria-label="Arah urutan"
             >
-              {sortBy === "upcoming" ? (
-                <>
-                  <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
-                  <span>Terdekat</span>
-                </>
-              ) : sortDir === "asc" ? (
-                <>
-                  <ArrowUp className="h-3.5 w-3.5 text-[#4338ca] dark:text-[#818cf8]" />
-                  <span>Ascending</span>
-                </>
-              ) : (
-                <>
-                  <ArrowDown className="h-3.5 w-3.5 text-[#4338ca] dark:text-[#818cf8]" />
-                  <span>Descending</span>
-                </>
-              )}
-            </Button>
+              <button
+                type="button"
+                onClick={() => applySortDirection("asc")}
+                title="Urutkan Ascending (terlama / terkecil ke terbaru)"
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono font-medium transition-colors ${
+                  sortBy !== "upcoming" && sortDir === "asc"
+                    ? "bg-[#4338ca] text-white"
+                    : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-[#22221a]"
+                }`}
+              >
+                <ArrowUp className="h-3.5 w-3.5" />
+                Ascending
+              </button>
+              <button
+                type="button"
+                onClick={() => applySortDirection("desc")}
+                title="Urutkan Descending (terbaru / terbesar ke terlama)"
+                className={`inline-flex items-center gap-1.5 border-l ${borderCls} px-3 py-2 text-xs font-mono font-medium transition-colors ${
+                  sortBy !== "upcoming" && sortDir === "desc"
+                    ? "bg-[#4338ca] text-white"
+                    : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-[#22221a]"
+                }`}
+              >
+                <ArrowDown className="h-3.5 w-3.5" />
+                Descending
+              </button>
+            </div>
           </div>
           <Button type="submit" variant="primary" className="ml-auto">
             <Search className="h-4 w-4" /> Cari
