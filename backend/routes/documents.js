@@ -287,9 +287,9 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
 });
 
 // ------------------ SIMPAN NOMOR PO + ID ARUCO (dipanggil n8n) ------------------
-// Body JSON: { document_id, po_number }
+// Body JSON: { document_id, po_number, gabung_po? }
 // - Jumlah pallet dibaca dari baris dokumen (dititipkan oleh /ingest).
-// - Backend mengalokasikan N nomor marker (1-100) dari pool, satu per pallet.
+// - Jika gabung_po diisi (misal dari merge Google Sheet), PO ini digabung ke pallet aktif milik gabung_po.
 // - PO ganda -> 409, dokumen ditandai duplicate_of, tidak ada marker.
 // Sama seperti /ingest, route ini harus dikecualikan dari requireAuth di server.js.
 const ARUCO_MAX_ID = 999; // DICT_4X4_1000 (batas dictionary)
@@ -313,6 +313,7 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
 
     const documentId = Number(req.body.document_id);
     const poNumber = String(req.body.po_number ?? "").trim();
+    const gabungPo = String(req.body.gabung_po ?? "").trim() || null;
     if (!Number.isInteger(documentId) || documentId <= 0) {
       return res.status(400).json({ error: "document_id tidak valid" });
     }
@@ -343,11 +344,11 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
     if (!doc.rows.length) return res.status(404).json({ error: "Dokumen tidak ditemukan" });
     const jumlah = doc.rows[0].jumlah_pallet || 0;
     const gabung = doc.rows[0].gabung_ke || [];
-    if (!jumlah && !gabung.length) {
+    if (!jumlah && !gabung.length && !gabungPo) {
       return res.status(400).json({ error: "jumlah_pallet belum tersimpan di dokumen" });
     }
 
-    // 3) alokasi pallet baru + gabung ke pallet yang sudah ada; aman kalau n8n memanggil ulang
+    // 3) alokasi pallet baru + gabung ke pallet yang sudah ada (atau dari gabung_po); aman kalau n8n memanggil ulang
     const { pallets, shared } = await withTx(async (client) => {
       const ada = await client.query(
         `SELECT pallet_no, aruco_id FROM document_pallets
@@ -365,13 +366,39 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
         documentId,
       ]);
 
+      let gabungIds = [...gabung];
+      if (gabungPo && gabungPo !== poNumber) {
+        const induk = await client.query(
+          `SELECT id FROM documents WHERE po_number = $1 AND duplicate_of IS NULL ORDER BY id LIMIT 1`,
+          [gabungPo],
+        );
+        if (!induk.rows.length) {
+          const e = new Error(`PO induk ${gabungPo} belum ditemukan`);
+          e.status = 409;
+          throw e;
+        }
+        const indukPallets = await client.query(
+          `SELECT p.id
+             FROM pallet_documents pd JOIN document_pallets p ON p.id = pd.pallet_id
+            WHERE pd.document_id = $1 AND p.status = 'ACTIVE'
+            ORDER BY (p.document_id = $1) DESC, p.pallet_no`,
+          [induk.rows[0].id],
+        );
+        if (!indukPallets.rows.length) {
+          const e = new Error(`PO induk ${gabungPo} belum punya pallet aktif`);
+          e.status = 409;
+          throw e;
+        }
+        gabungIds = [...new Set([...gabungIds, ...indukPallets.rows.map((r) => r.id)])];
+      }
+
       let sharedRows = [];
-      if (gabung.length) {
+      if (gabungIds.length) {
         const ok = await client.query(
           `SELECT id FROM document_pallets WHERE id = ANY($1::int[]) AND status = 'ACTIVE'`,
-          [gabung],
+          [gabungIds],
         );
-        if (ok.rows.length !== gabung.length) {
+        if (ok.rows.length !== gabungIds.length) {
           const e = new Error("Pallet yang dipilih untuk digabung sudah tidak aktif");
           e.status = 409;
           throw e;
@@ -380,11 +407,11 @@ router.post("/ingest/aruco", express.json(), async (req, res) => {
           `INSERT INTO pallet_documents (pallet_id, document_id)
            SELECT id, $2 FROM document_pallets WHERE id = ANY($1::int[])
            ON CONFLICT DO NOTHING`,
-          [gabung, documentId],
+          [gabungIds, documentId],
         );
         const sr = await client.query(
           `SELECT id AS pallet_id, aruco_id FROM document_pallets WHERE id = ANY($1::int[]) ORDER BY aruco_id`,
-          [gabung],
+          [gabungIds],
         );
         sharedRows = sr.rows;
       }
