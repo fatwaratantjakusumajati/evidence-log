@@ -11,6 +11,9 @@ import {
 } from "react";
 import { toast } from "sonner";
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -1245,15 +1248,18 @@ export const Route = createFileRoute("/logs/documents")({
   component: DocumentsPage,
 });
 
-const COLUMNS = [
-  "Jenis",
-  "Judul / Ringkasan",
-  "No. PO",
-  "Ekspedisi",
-  "Tgl Kedatangan",
-  "ArUco",
-  "Tanggal Masuk",
-] as const;
+type SortField = "upcoming" | "tanggal_kedatangan" | "created_at";
+type SortDir = "asc" | "desc";
+
+const COLUMNS: { label: string; sortKey?: "tanggal_kedatangan" | "created_at" }[] = [
+  { label: "Jenis" },
+  { label: "Judul / Ringkasan" },
+  { label: "No. PO" },
+  { label: "Ekspedisi" },
+  { label: "Tgl Kedatangan", sortKey: "tanggal_kedatangan" },
+  { label: "ArUco" },
+  { label: "Tanggal Masuk", sortKey: "created_at" },
+];
 
 const thCls =
   "px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400";
@@ -1290,16 +1296,25 @@ function DocumentsPage() {
   const [jenis, setJenis] = useState("all");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
+  const [sortBy, setSortBy] = useState<SortField>("upcoming");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
 
+  const todayYmd = todayLocalYmd();
+
   const { data, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ["documents", page, search, jenis, startDate, endDate],
+    queryKey: ["documents", page, search, jenis, startDate, endDate, sortBy, sortDir],
     meta: { showErrorToast: true, errorLabel: "Arsip Dokumen" },
     queryFn: async () => {
-      const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: String(PAGE_SIZE),
+        sort_by: sortBy,
+        sort_dir: sortDir,
+      });
       if (search) params.append("search", search);
       if (jenis !== "all") params.append("jenis", jenis);
       if (startDate) params.append("start_date", startDate);
@@ -1347,6 +1362,33 @@ function DocumentsPage() {
 
   const resetPageAnd = (setter: (v: string) => void) => (v: string) => {
     setter(v);
+    setPage(1);
+  };
+
+  const handleSortFieldChange = (field: SortField) => {
+    setSortBy(field);
+    if (field === "created_at") setSortDir("desc");
+    else setSortDir("asc");
+    setPage(1);
+  };
+
+  const toggleColumnSort = (colKey: "tanggal_kedatangan" | "created_at") => {
+    if (sortBy === colKey) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortBy(colKey);
+      setSortDir(colKey === "created_at" ? "desc" : "asc");
+    }
+    setPage(1);
+  };
+
+  const toggleSortDirection = () => {
+    if (sortBy === "upcoming") {
+      setSortBy("tanggal_kedatangan");
+      setSortDir("asc");
+    } else {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    }
     setPage(1);
   };
 
@@ -1454,6 +1496,45 @@ function DocumentsPage() {
               className={`${inputCls} w-auto`}
             />
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={sortBy}
+              onChange={(e) => handleSortFieldChange(e.target.value as SortField)}
+              aria-label="Urutkan berdasarkan"
+              className={`${inputCls} w-auto`}
+            >
+              <option value="upcoming">Urutan: Kedatangan Terdekat</option>
+              <option value="tanggal_kedatangan">Urutan: Tanggal Kedatangan</option>
+              <option value="created_at">Urutan: Tanggal Masuk</option>
+            </select>
+            <Button
+              variant="outline"
+              onClick={toggleSortDirection}
+              title={
+                sortBy === "upcoming"
+                  ? "Ubah ke urutan Ascending / Descending berdasarkan Tanggal Kedatangan"
+                  : `Ubah ke ${sortDir === "asc" ? "Descending" : "Ascending"}`
+              }
+              className="!px-3 !py-2 font-mono text-xs"
+            >
+              {sortBy === "upcoming" ? (
+                <>
+                  <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
+                  <span>Terdekat</span>
+                </>
+              ) : sortDir === "asc" ? (
+                <>
+                  <ArrowUp className="h-3.5 w-3.5 text-[#4338ca] dark:text-[#818cf8]" />
+                  <span>Ascending</span>
+                </>
+              ) : (
+                <>
+                  <ArrowDown className="h-3.5 w-3.5 text-[#4338ca] dark:text-[#818cf8]" />
+                  <span>Descending</span>
+                </>
+              )}
+            </Button>
+          </div>
           <Button type="submit" variant="primary" className="ml-auto">
             <Search className="h-4 w-4" /> Cari
           </Button>
@@ -1481,11 +1562,34 @@ function DocumentsPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className={`border-b bg-slate-50 dark:bg-[#13130e] ${borderCls}`}>
-                  {COLUMNS.map((c) => (
-                    <th key={c} className={thCls}>
-                      {c}
-                    </th>
-                  ))}
+                  {COLUMNS.map((c) =>
+                    c.sortKey ? (
+                      <th key={c.label} className={thCls}>
+                        <button
+                          type="button"
+                          onClick={() => toggleColumnSort(c.sortKey!)}
+                          className={`inline-flex items-center gap-1 uppercase tracking-wider transition-colors hover:text-slate-800 dark:hover:text-slate-200 ${
+                            sortBy === c.sortKey ? "text-[#4338ca] dark:text-[#818cf8]" : ""
+                          }`}
+                        >
+                          <span>{c.label}</span>
+                          {sortBy === c.sortKey ? (
+                            sortDir === "asc" ? (
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="h-3 w-3 opacity-50" />
+                          )}
+                        </button>
+                      </th>
+                    ) : (
+                      <th key={c.label} className={thCls}>
+                        {c.label}
+                      </th>
+                    ),
+                  )}
                   <th className={`${thCls} text-right`}>Aksi</th>
                 </tr>
               </thead>
@@ -1494,6 +1598,7 @@ function DocumentsPage() {
                   <DocumentTableRow
                     key={doc.id}
                     doc={doc}
+                    todayYmd={todayYmd}
                     deleting={deletingId === doc.id}
                     onOpen={() => setSelectedId(doc.id)}
                     onDownload={() => handleDownload(doc)}
@@ -1550,18 +1655,23 @@ function DocumentsPage() {
 
 function DocumentTableRow({
   doc,
+  todayYmd,
   deleting,
   onOpen,
   onDownload,
   onDelete,
 }: {
   doc: DocumentRow;
+  todayYmd: string;
   deleting: boolean;
   onOpen: () => void;
   onDownload: () => void;
   onDelete: () => void;
 }) {
   const muted = "whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-500 dark:text-slate-400";
+  const tgl = doc.tanggal_kedatangan;
+  const isToday = Boolean(tgl && tgl === todayYmd);
+  const isPast = Boolean(tgl && tgl < todayYmd);
   return (
     <tr
       onClick={onOpen}
@@ -1587,7 +1697,33 @@ function DocumentTableRow({
       <td className="whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-200">
         {doc.ekspedisi || <span className="text-slate-400">-</span>}
       </td>
-      <td className={muted}>{formatTanggal(doc.tanggal_kedatangan)}</td>
+      <td className={muted}>
+        {tgl ? (
+          <div className="inline-flex items-center gap-1.5">
+            <span
+              className={
+                isToday
+                  ? "font-semibold text-[#4338ca] dark:text-[#818cf8]"
+                  : isPast
+                    ? "text-slate-400 dark:text-slate-500"
+                    : "text-slate-700 dark:text-slate-200"
+              }
+            >
+              {formatTanggal(tgl)}
+            </span>
+            {isToday && (
+              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#4338ca] dark:bg-indigo-500/15 dark:text-[#818cf8]">
+                Hari ini
+              </span>
+            )}
+            {isPast && (
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">(Lewat)</span>
+            )}
+          </div>
+        ) : (
+          <span>-</span>
+        )}
+      </td>
       <td className="whitespace-nowrap px-4 py-3">
         <ArucoBadge ids={doc.pallet_ids} bersama={doc.pallet_bersama} />
       </td>

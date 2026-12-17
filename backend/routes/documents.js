@@ -549,6 +549,41 @@ router.post("/upload", upload.single("file"), async (req, res) => {
   }
 });
 
+// Susun klausa ORDER BY untuk GET /api/documents.
+// Default ("upcoming"): kedatangan hari ini & mendatang paling dekat di atas,
+// lalu yang sudah lewat tanggal kedatangan di bawah (paling baru lewat dulu),
+// dan tanggal kedatangan kosong (NULL) paling akhir.
+function buildDocumentOrderBy({ sortBy, sortDir, hasSearch }) {
+  const dir = String(sortDir || "").toLowerCase() === "desc" ? "DESC" : "ASC";
+
+  if (sortBy === "tanggal_kedatangan") {
+    const base = `tanggal_kedatangan ${dir} NULLS LAST, created_at DESC`;
+    return hasSearch ? `${base}, rank DESC` : base;
+  }
+
+  if (sortBy === "created_at") {
+    const createdDir = String(sortDir || "").toLowerCase() === "asc" ? "ASC" : "DESC";
+    const base = `created_at ${createdDir}, id ${createdDir}`;
+    return hasSearch ? `${base}, rank DESC` : base;
+  }
+
+  const upcomingOrder = `
+    CASE
+      WHEN tanggal_kedatangan IS NULL THEN 2
+      WHEN tanggal_kedatangan >= (NOW() AT TIME ZONE 'Asia/Jakarta')::date THEN 0
+      ELSE 1
+    END ASC,
+    CASE
+      WHEN tanggal_kedatangan >= (NOW() AT TIME ZONE 'Asia/Jakarta')::date THEN tanggal_kedatangan
+    END ASC NULLS LAST,
+    CASE
+      WHEN tanggal_kedatangan < (NOW() AT TIME ZONE 'Asia/Jakarta')::date THEN tanggal_kedatangan
+    END DESC NULLS LAST,
+    created_at DESC
+  `;
+  return hasSearch ? `rank DESC, ${upcomingOrder}` : upcomingOrder;
+}
+
 // ------------------ DAFTAR + PENCARIAN + PAGINASI ------------------
 router.get("/", async (req, res) => {
   try {
@@ -559,6 +594,8 @@ router.get("/", async (req, res) => {
       search,
       start_date,
       end_date,
+      sort_by = "upcoming",
+      sort_dir = "asc",
     } = req.query;
     const limit = clampLimit(rawLimit, { defaultLimit: 20, maxLimit: 100 });
     const offset = (Number(page) - 1) * limit;
@@ -580,14 +617,18 @@ router.get("/", async (req, res) => {
     }
 
     let searchSelect = "";
-    let orderBy = "created_at DESC";
-    if (search && search.trim()) {
+    const hasSearch = Boolean(search && search.trim());
+    if (hasSearch) {
       params.push(search.trim());
       const qIdx = params.length;
       conditions.push(`search_vector @@ plainto_tsquery('simple', $${qIdx})`);
       searchSelect = `, ts_rank(search_vector, plainto_tsquery('simple', $${qIdx})) AS rank`;
-      orderBy = "rank DESC, created_at DESC";
     }
+    const orderBy = buildDocumentOrderBy({
+      sortBy: String(sort_by || "upcoming"),
+      sortDir: String(sort_dir || "asc"),
+      hasSearch,
+    });
 
     const whereClause = conditions.length ? "WHERE " + conditions.join(" AND ") : "";
 
