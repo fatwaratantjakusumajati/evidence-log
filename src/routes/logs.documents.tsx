@@ -11,11 +11,14 @@ import {
 } from "react";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Calendar,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Download,
   FileSpreadsheet,
   FileText,
@@ -25,9 +28,11 @@ import {
   Printer,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Search,
   Tag,
   Trash2,
+  Truck,
   Upload,
   X,
 } from "lucide-react";
@@ -114,6 +119,58 @@ function todayLocalYmd() {
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${d.getFullYear()}-${m}-${day}`;
+}
+
+/** Selisih hari kalender (target - today) dari string "YYYY-MM-DD". */
+function getArrivalMeta(tgl: string | null | undefined, todayYmd: string) {
+  if (!tgl) return null;
+  const parseUtc = (s: string) => {
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+  };
+  const a = parseUtc(tgl);
+  const b = parseUtc(todayYmd);
+  if (a === null || b === null) return null;
+  const diff = Math.round((a - b) / 86400000);
+  if (diff === 0) return { label: "Hari ini", tone: "today" as const };
+  if (diff === 1) return { label: "Besok", tone: "soon" as const };
+  if (diff > 1 && diff <= 7) return { label: `${diff} hr lagi`, tone: "upcoming" as const };
+  if (diff > 7) return { label: null, tone: "upcoming" as const };
+  return { label: `Lewat ${Math.abs(diff)} hr`, tone: "past" as const };
+}
+
+function ArrivalDateCell({ tgl, todayYmd }: { tgl: string | null | undefined; todayYmd: string }) {
+  if (!tgl) return <span className="text-slate-400">-</span>;
+  const meta = getArrivalMeta(tgl, todayYmd);
+  const badgeCls =
+    meta?.tone === "today"
+      ? "border-indigo-200 bg-indigo-50 text-[#4338ca] dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-[#818cf8]"
+      : meta?.tone === "soon"
+        ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300"
+        : meta?.tone === "past"
+          ? "border-slate-200 bg-slate-100 text-slate-500 dark:border-[#2e2e25] dark:bg-[#13130e] dark:text-slate-400"
+          : "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-300";
+
+  return (
+    <div className="inline-flex items-center gap-2">
+      <span
+        className={`font-mono text-xs ${
+          meta?.tone === "today"
+            ? "font-semibold text-[#4338ca] dark:text-[#818cf8]"
+            : meta?.tone === "past"
+              ? "text-slate-400 dark:text-slate-500"
+              : "font-medium text-slate-700 dark:text-slate-200"
+        }`}
+      >
+        {formatTanggal(tgl)}
+      </span>
+      {meta?.label && (
+        <span className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${badgeCls}`}>
+          {meta.label}
+        </span>
+      )}
+    </div>
+  );
 }
 
 function formatValue(v: unknown) {
@@ -402,26 +459,41 @@ function printDocumentMarkers(doc: {
 const Dash = () => <span className="text-slate-400">-</span>;
 
 function PoBadge({ po }: { po: string | null }) {
-  if (!po) return <Dash />;
-  return <span className="font-mono text-xs text-slate-800 dark:text-slate-100">{po}</span>;
+  if (!po) {
+    return (
+      <span className="inline-flex items-center rounded-md border border-dashed border-slate-200 px-2 py-0.5 text-[11px] font-mono text-slate-400 dark:border-[#2e2e25] dark:text-slate-500">
+        Belum ada PO
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-semibold text-slate-800 dark:border-[#2e2e25] dark:bg-[#13130e] dark:text-slate-100">
+      {po}
+    </span>
+  );
 }
 
 function ArucoBadge({ ids, bersama }: { ids: number[] | null; bersama?: number[] }) {
   if (!ids || ids.length === 0) return <Dash />;
   const nBersama = bersama?.length ?? 0;
   return (
-    <span className="font-mono text-xs text-slate-800 dark:text-slate-100">
-      {ids.length} pallet · ID {ids.slice(0, 4).join(", ")}
-      {ids.length > 4 ? ` +${ids.length - 4}` : ""}
+    <div className="inline-flex flex-wrap items-center gap-1.5">
+      <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200/80 bg-emerald-50/70 px-2 py-0.5 font-mono text-xs font-medium text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
+        <QrCode className="h-3 w-3 shrink-0" />
+        <span>
+          {ids.length} pallet · #{ids.slice(0, 3).join(", #")}
+          {ids.length > 3 ? ` +${ids.length - 3}` : ""}
+        </span>
+      </span>
       {nBersama > 0 && (
         <span
-          className="ml-1 text-slate-500 dark:text-slate-400"
+          className="rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300"
           title={`ID ${bersama!.join(", ")} dipakai bersama PO lain`}
         >
-          · {nBersama} gabungan
+          {nBersama} gabung
         </span>
       )}
-    </span>
+    </div>
   );
 }
 
@@ -1261,16 +1333,16 @@ type SortDir = "asc" | "desc";
 
 const COLUMNS: { label: string; sortKey: SortKey }[] = [
   { label: "Jenis", sortKey: "jenis_dokumen" },
-  { label: "Judul / Ringkasan", sortKey: "judul" },
+  { label: "Judul & Ringkasan", sortKey: "judul" },
   { label: "No. PO", sortKey: "po_number" },
   { label: "Ekspedisi", sortKey: "ekspedisi" },
-  { label: "Tgl Kedatangan", sortKey: "tanggal_kedatangan" },
-  { label: "ArUco", sortKey: "aruco" },
-  { label: "Tanggal Masuk", sortKey: "created_at" },
+  { label: "Jadwal Kedatangan", sortKey: "tanggal_kedatangan" },
+  { label: "Marker ArUco", sortKey: "aruco" },
+  { label: "Diarsipkan", sortKey: "created_at" },
 ];
 
 const thCls =
-  "px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400";
+  "px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400";
 
 function BreadcrumbNav() {
   return (
@@ -1333,9 +1405,33 @@ function DocumentsPage() {
     },
   });
 
+  const { data: poolInfo } = useQuery({
+    queryKey: ["documents_pool"],
+    queryFn: async () => {
+      const res = await authFetch(`${API_BASE_URL}/api/documents/pool`);
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      return res.json() as Promise<{ total: number; terpakai: number; sisa: number }>;
+    },
+  });
+
   const documents = useMemo(() => data?.data ?? [], [data?.data]);
   const totalPages = data?.totalPages ?? 1;
   const total = data?.total ?? 0;
+
+  const pageStats = useMemo(() => {
+    let todayCount = 0;
+    let upcomingCount = 0;
+    let pastCount = 0;
+    let noPoCount = 0;
+    for (const d of documents) {
+      if (!d.po_number) noPoCount += 1;
+      if (!d.tanggal_kedatangan) continue;
+      if (d.tanggal_kedatangan === todayYmd) todayCount += 1;
+      else if (d.tanggal_kedatangan > todayYmd) upcomingCount += 1;
+      else pastCount += 1;
+    }
+    return { todayCount, upcomingCount, pastCount, noPoCount };
+  }, [documents, todayYmd]);
 
   const jenisOptions = useMemo(
     () => Array.from(new Set(documents.map((d) => d.jenis_dokumen).filter(Boolean))),
@@ -1425,191 +1521,368 @@ function DocumentsPage() {
     }
   };
 
+  const hasActiveFilter = Boolean(search || jenis !== "all" || startDate || endDate || sortBy !== "upcoming");
+
+  const resetAllFilters = () => {
+    setSearchInput("");
+    setSearch("");
+    setJenis("all");
+    setStartDate("");
+    setEndDate("");
+    setSortBy("upcoming");
+    setSortDir("asc");
+    setPage(1);
+  };
+
   return (
-    <div className="mx-auto max-w-[1400px] space-y-5 p-4 md:p-6">
-      <BreadcrumbNav />
-
-      {/* Judul + aksi */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-space text-2xl font-bold text-slate-900 dark:text-slate-100">
-            Arsip Dokumen
-          </h1>
-          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-            Hasil OCR invoice, PO, kwitansi, surat jalan, dan dokumen lainnya.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="mr-1 font-mono text-xs text-slate-500 dark:text-slate-400">
-            {total} dokumen
-          </span>
-          <Button variant="icon" onClick={() => refetch()} disabled={isFetching} title="Muat ulang daftar">
-            <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
-          </Button>
-          <Button variant="primary" onClick={() => setUploadOpen(true)}>
-            <Upload className="h-4 w-4" /> Upload Dokumen
-          </Button>
-        </div>
-      </div>
-
-      {/* Filter */}
-      <form onSubmit={handleSearch} className={`${cardCls} space-y-3 p-4`}>
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Cari isi dokumen... (nomor PO, nomor invoice, nama pihak, item, dll)"
-            className={`${inputCls} pl-9`}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <select
-            value={jenis}
-            onChange={(e) => resetPageAnd(setJenis)(e.target.value)}
-            className={`${inputCls} w-auto`}
-          >
-            <option value="all">Semua Jenis</option>
-            {jenisOptions.map((j) => (
-              <option key={j} value={j}>
-                {j}
-              </option>
-            ))}
-          </select>
-          <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => resetPageAnd(setStartDate)(e.target.value)}
-              aria-label="Dari tanggal"
-              className={`${inputCls} w-auto`}
-            />
-            <span>s/d</span>
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => resetPageAnd(setEndDate)(e.target.value)}
-              aria-label="Sampai tanggal"
-              className={`${inputCls} w-auto`}
-            />
+    <main className="flex-1 min-h-screen bg-[#f8fafc] dark:bg-[#13130e] text-slate-900 dark:text-slate-100 transition-colors duration-300">
+      {/* Header Sticky */}
+      <header className="sticky top-0 z-20 border-b border-[#e2e8f0] dark:border-[#2e2e25] bg-white/95 dark:bg-[#13130e]/95 backdrop-blur-xl">
+        <div className="mx-auto max-w-[1680px] px-6 py-4">
+          <div className="mb-3">
+            <BreadcrumbNav />
           </div>
-          {sortBy !== "upcoming" && (
-            <Button
-              variant="outline"
-              onClick={resetSortDefault}
-              title="Kembali ke urutan default (kedatangan terdekat)"
-              className="!px-3 !py-2 text-xs"
-            >
-              Reset Urutan
-            </Button>
-          )}
-          <Button type="submit" variant="primary" className="ml-auto">
-            <Search className="h-4 w-4" /> Cari
-          </Button>
-        </div>
-      </form>
-
-      {/* Tabel */}
-      <div className={`${cardCls} overflow-hidden`}>
-        {isLoading ? (
-          <div className="flex items-center justify-center py-16">
-            <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
-          </div>
-        ) : documents.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-center">
-            <Inbox className="mb-3 h-10 w-10 text-slate-400" strokeWidth={1.5} />
-            <h4 className="font-space text-base font-semibold text-slate-900 dark:text-slate-100">
-              Belum Ada Dokumen
-            </h4>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Upload dokumen lewat form OCR untuk mulai mengarsipkannya di sini.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className={`border-b bg-slate-50 dark:bg-[#13130e] ${borderCls}`}>
-                  {COLUMNS.map((c) => {
-                    const active = sortBy === c.sortKey;
-                    const isDefaultArrival =
-                      sortBy === "upcoming" && c.sortKey === "tanggal_kedatangan";
-                    return (
-                      <th key={c.label} className={thCls}>
-                        <button
-                          type="button"
-                          onClick={() => toggleColumnSort(c.sortKey)}
-                          title={`Urutkan ${c.label} (${active && sortDir === "asc" ? "Descending" : "Ascending"})`}
-                          className={`inline-flex items-center gap-1.5 whitespace-nowrap uppercase tracking-wider transition-colors hover:text-slate-800 dark:hover:text-slate-200 ${
-                            active || isDefaultArrival
-                              ? "text-[#4338ca] dark:text-[#818cf8]"
-                              : ""
-                          }`}
-                        >
-                          <span>{c.label}</span>
-                          {active ? (
-                            sortDir === "asc" ? (
-                              <ArrowUp className="h-3.5 w-3.5" />
-                            ) : (
-                              <ArrowDown className="h-3.5 w-3.5" />
-                            )
-                          ) : (
-                            <ArrowUpDown
-                              className={`h-3.5 w-3.5 ${isDefaultArrival ? "opacity-90" : "opacity-45"}`}
-                            />
-                          )}
-                        </button>
-                      </th>
-                    );
-                  })}
-                  <th className={`${thCls} text-right`}>Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {documents.map((doc) => (
-                  <DocumentTableRow
-                    key={doc.id}
-                    doc={doc}
-                    todayYmd={todayYmd}
-                    deleting={deletingId === doc.id}
-                    onOpen={() => setSelectedId(doc.id)}
-                    onDownload={() => handleDownload(doc)}
-                    onDelete={() => handleDelete(doc.id)}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {totalPages > 1 && (
-          <div className={`flex items-center justify-between border-t px-4 py-3 ${borderCls}`}>
-            <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-              Halaman {page} dari {totalPages}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                className="!p-1.5"
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page <= 1 || isFetching}
-                aria-label="Halaman sebelumnya"
-              >
-                <ChevronLeft className="h-4 w-4" />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-[#4338ca] dark:bg-indigo-500/10 dark:text-[#818cf8]">
+                <FileText className="h-5 w-5" />
+              </div>
+              <div>
+                <h1 className="font-space text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                  Arsip Dokumen & Jadwal Kedatangan
+                </h1>
+                <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                  Hasil OCR PO/Invoice, jadwal barang tiba, & alokasi marker ArUco
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-[#e2e8f0] dark:border-[#2e2e25] bg-slate-50 dark:bg-[#1a1a14] px-3 py-1 font-mono text-xs font-medium text-slate-600 dark:text-slate-300">
+                {total} dokumen
+              </span>
+              <Button variant="icon" onClick={() => refetch()} disabled={isFetching} title="Muat ulang daftar">
+                <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
               </Button>
-              <Button
-                variant="outline"
-                className="!p-1.5"
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page >= totalPages || isFetching}
-                aria-label="Halaman berikutnya"
-              >
-                <ChevronRight className="h-4 w-4" />
+              <Button variant="primary" onClick={() => setUploadOpen(true)}>
+                <Upload className="h-4 w-4" /> Upload Dokumen
               </Button>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      </header>
+
+      <section className="mx-auto max-w-[1680px] space-y-5 px-6 py-6">
+        {/* Ringkasan KPI */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className={`${cardCls} p-4 shadow-sm`}>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Total Arsip
+              </span>
+              <FileText className="h-4 w-4 text-indigo-500" />
+            </div>
+            <p className="mt-2 font-space text-2xl font-bold text-slate-900 dark:text-slate-100">
+              {total}
+            </p>
+            <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {pageStats.noPoCount > 0
+                ? `${pageStats.noPoCount} belum ada No. PO`
+                : `Halaman ${page} dari ${totalPages}`}
+            </p>
+          </div>
+          <div className={`${cardCls} p-4 shadow-sm`}>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Kedatangan Hari Ini
+              </span>
+              <Calendar className="h-4 w-4 text-emerald-500" />
+            </div>
+            <p className="mt-2 font-space text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+              {pageStats.todayCount}
+            </p>
+            <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {pageStats.upcomingCount} jadwal akan datang
+            </p>
+          </div>
+          <div className={`${cardCls} p-4 shadow-sm`}>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Lewat Jadwal
+              </span>
+              <AlertTriangle className="h-4 w-4 text-amber-500" />
+            </div>
+            <p className="mt-2 font-space text-2xl font-bold text-slate-900 dark:text-slate-100">
+              {pageStats.pastCount}
+            </p>
+            <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              ditaruh di bawah jadwal aktif
+            </p>
+          </div>
+          <div className={`${cardCls} p-4 shadow-sm`}>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Slot Marker ArUco
+              </span>
+              <QrCode className="h-4 w-4 text-indigo-500" />
+            </div>
+            <p className="mt-2 font-space text-2xl font-bold text-slate-900 dark:text-slate-100">
+              {poolInfo ? poolInfo.sisa : "..."}
+              {poolInfo && (
+                <span className="ml-1 font-mono text-xs font-normal text-slate-400">
+                  / {poolInfo.total}
+                </span>
+              )}
+            </p>
+            <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {poolInfo ? `${poolInfo.terpakai} sedang terpakai` : "Memuat ketersediaan..."}
+            </p>
+          </div>
+        </div>
+
+        {/* Filter Toolbar */}
+        <form onSubmit={handleSearch} className={`${cardCls} p-4 shadow-sm`}>
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Cari No. PO, judul, ekspedisi, atau isi dokumen..."
+                className={`${inputCls} pl-9`}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                value={jenis}
+                onChange={(e) => resetPageAnd(setJenis)(e.target.value)}
+                aria-label="Filter jenis dokumen"
+                className={`${inputCls} w-auto`}
+              >
+                <option value="all">Semua Jenis</option>
+                {jenisOptions.map((j) => (
+                  <option key={j} value={j}>
+                    {j}
+                  </option>
+                ))}
+              </select>
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-200 dark:border-[#2e2e25] bg-slate-50/70 dark:bg-[#13130e] px-2.5 py-1.5 text-xs text-slate-500 dark:text-slate-400">
+                <Clock className="h-3.5 w-3.5 shrink-0" />
+                <span className="font-mono whitespace-nowrap">Diarsipkan:</span>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => resetPageAnd(setStartDate)(e.target.value)}
+                  aria-label="Diarsipkan dari tanggal"
+                  className="bg-transparent font-mono text-xs text-slate-800 dark:text-slate-100 focus:outline-none"
+                />
+                <span>–</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => resetPageAnd(setEndDate)(e.target.value)}
+                  aria-label="Diarsipkan sampai tanggal"
+                  className="bg-transparent font-mono text-xs text-slate-800 dark:text-slate-100 focus:outline-none"
+                />
+              </div>
+              {hasActiveFilter && (
+                <Button
+                  variant="outline"
+                  onClick={resetAllFilters}
+                  title="Reset semua filter & kembalikan urutan ke Kedatangan Terdekat"
+                  className="!px-3 !py-2 text-xs"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Reset
+                </Button>
+              )}
+              <Button type="submit" variant="primary">
+                <Search className="h-4 w-4" /> Cari
+              </Button>
+            </div>
+          </div>
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-[#22221a] pt-2.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+            <span>
+              {sortBy === "upcoming"
+                ? "Urutan aktif: Jadwal kedatangan hari ini & terdekat di atas (yang lewat di bawah)"
+                : `Urutan aktif: ${COLUMNS.find((c) => c.sortKey === sortBy)?.label ?? sortBy} (${sortDir === "asc" ? "Ascending ↑" : "Descending ↓"})`}
+            </span>
+            <span>Klik judul kolom tabel untuk sortir Ascending / Descending</span>
+          </div>
+        </form>
+
+        {/* Tabel Desktop + Kartu Mobile */}
+        <div className={`${cardCls} overflow-hidden shadow-sm`}>
+          {isLoading ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-16">
+              <Loader2 className="h-6 w-6 animate-spin text-[#4338ca] dark:text-[#818cf8]" />
+              <p className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                Memuat arsip dokumen...
+              </p>
+            </div>
+          ) : documents.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-16 text-center px-4">
+              <Inbox className="mb-3 h-10 w-10 text-slate-400" strokeWidth={1.5} />
+              <h4 className="font-space text-base font-semibold text-slate-900 dark:text-slate-100">
+                Belum Ada Dokumen
+              </h4>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Upload dokumen lewat tombol Upload Dokumen atau ubah kata kunci pencarian Anda.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Mobile Card List */}
+              <div className="divide-y divide-slate-100 dark:divide-[#22221a] md:hidden">
+                {documents.map((doc) => (
+                  <div
+                    key={doc.id}
+                    onClick={() => setSelectedId(doc.id)}
+                    className="cursor-pointer space-y-2.5 p-4 transition-colors hover:bg-slate-50 dark:hover:bg-[#22221a]/40"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <TypeBadge>{doc.jenis_dokumen}</TypeBadge>
+                        <PoBadge po={doc.po_number} />
+                      </div>
+                      <div
+                        className="flex items-center gap-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {doc.pallet_ids?.length > 0 && (
+                          <Button
+                            variant="icon"
+                            title="Cetak semua marker PO ini"
+                            onClick={() => printDocumentMarkers(doc)}
+                          >
+                            <Printer className="h-4 w-4" />
+                          </Button>
+                        )}
+                        <Button
+                          variant="icon"
+                          title="Unduh file Excel"
+                          onClick={() => handleDownload(doc)}
+                        >
+                          <FileSpreadsheet className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                    <div>
+                      <p className="font-medium text-slate-900 dark:text-slate-100">
+                        {doc.judul || "-"}
+                      </p>
+                      {doc.ringkasan?.length > 0 && (
+                        <p className="mt-0.5 truncate font-mono text-xs text-slate-500 dark:text-slate-400">
+                          {doc.ringkasan
+                            .slice(0, 2)
+                            .map((r) => `${r.label}: ${formatValue(r.nilai)}`)
+                            .join(" · ")}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <ArrivalDateCell tgl={doc.tanggal_kedatangan} todayYmd={todayYmd} />
+                      {doc.ekspedisi && (
+                        <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
+                          <Truck className="h-3 w-3 text-slate-400" /> {doc.ekspedisi}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <ArucoBadge ids={doc.pallet_ids} bersama={doc.pallet_bersama} />
+                      <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
+                        {formatDateTime(doc.created_at)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className={`border-b bg-slate-50/90 dark:bg-[#161610] ${borderCls}`}>
+                      {COLUMNS.map((c) => {
+                        const active = sortBy === c.sortKey;
+                        const isDefaultArrival =
+                          sortBy === "upcoming" && c.sortKey === "tanggal_kedatangan";
+                        return (
+                          <th key={c.label} className={thCls}>
+                            <button
+                              type="button"
+                              onClick={() => toggleColumnSort(c.sortKey)}
+                              title={`Urutkan ${c.label} (${active && sortDir === "asc" ? "Descending" : "Ascending"})`}
+                              className={`inline-flex items-center gap-1.5 whitespace-nowrap uppercase tracking-wider transition-colors hover:text-slate-800 dark:hover:text-slate-200 ${
+                                active || isDefaultArrival
+                                  ? "text-[#4338ca] dark:text-[#818cf8]"
+                                  : ""
+                              }`}
+                            >
+                              <span>{c.label}</span>
+                              {active ? (
+                                sortDir === "asc" ? (
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ArrowDown className="h-3.5 w-3.5" />
+                                )
+                              ) : (
+                                <ArrowUpDown
+                                  className={`h-3.5 w-3.5 ${isDefaultArrival ? "opacity-90" : "opacity-45"}`}
+                                />
+                              )}
+                            </button>
+                          </th>
+                        );
+                      })}
+                      <th className={`${thCls} text-right`}>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {documents.map((doc) => (
+                      <DocumentTableRow
+                        key={doc.id}
+                        doc={doc}
+                        todayYmd={todayYmd}
+                        deleting={deletingId === doc.id}
+                        onOpen={() => setSelectedId(doc.id)}
+                        onDownload={() => handleDownload(doc)}
+                        onDelete={() => handleDelete(doc.id)}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {totalPages > 1 && (
+            <div className={`flex items-center justify-between border-t px-4 py-3 ${borderCls}`}>
+              <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                Halaman {page} dari {totalPages} · {total} total dokumen
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  className="!p-1.5"
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={page <= 1 || isFetching}
+                  aria-label="Halaman sebelumnya"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <Button
+                  variant="outline"
+                  className="!p-1.5"
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={page >= totalPages || isFetching}
+                  aria-label="Halaman berikutnya"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
 
       {uploadOpen && <UploadModal onClose={() => setUploadOpen(false)} onDone={handleUploaded} />}
 
@@ -1621,7 +1894,7 @@ function DocumentsPage() {
           onDownload={handleDownload}
         />
       )}
-    </div>
+    </main>
   );
 }
 
@@ -1640,22 +1913,19 @@ function DocumentTableRow({
   onDownload: () => void;
   onDelete: () => void;
 }) {
-  const muted = "whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-500 dark:text-slate-400";
-  const tgl = doc.tanggal_kedatangan;
-  const isToday = Boolean(tgl && tgl === todayYmd);
-  const isPast = Boolean(tgl && tgl < todayYmd);
+  const muted = "whitespace-nowrap px-4 py-3.5 font-mono text-xs text-slate-500 dark:text-slate-400";
   return (
     <tr
       onClick={onOpen}
       className="cursor-pointer border-b border-slate-100 transition-colors last:border-0 hover:bg-slate-50 dark:border-[#22221a] dark:hover:bg-[#22221a]/50"
     >
-      <td className="px-4 py-3">
+      <td className="px-4 py-3.5">
         <TypeBadge>{doc.jenis_dokumen}</TypeBadge>
       </td>
-      <td className="max-w-xs px-4 py-3">
+      <td className="max-w-xs px-4 py-3.5">
         <p className="truncate font-medium text-slate-800 dark:text-slate-100">{doc.judul || "-"}</p>
         {doc.ringkasan?.length > 0 && (
-          <p className="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 truncate font-mono text-xs text-slate-500 dark:text-slate-400">
             {doc.ringkasan
               .slice(0, 2)
               .map((r) => `${r.label}: ${formatValue(r.nilai)}`)
@@ -1663,40 +1933,23 @@ function DocumentTableRow({
           </p>
         )}
       </td>
-      <td className="whitespace-nowrap px-4 py-3">
+      <td className="whitespace-nowrap px-4 py-3.5">
         <PoBadge po={doc.po_number} />
       </td>
-      <td className="whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-200">
-        {doc.ekspedisi || <span className="text-slate-400">-</span>}
-      </td>
-      <td className={muted}>
-        {tgl ? (
-          <div className="inline-flex items-center gap-1.5">
-            <span
-              className={
-                isToday
-                  ? "font-semibold text-[#4338ca] dark:text-[#818cf8]"
-                  : isPast
-                    ? "text-slate-400 dark:text-slate-500"
-                    : "text-slate-700 dark:text-slate-200"
-              }
-            >
-              {formatTanggal(tgl)}
-            </span>
-            {isToday && (
-              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#4338ca] dark:bg-indigo-500/15 dark:text-[#818cf8]">
-                Hari ini
-              </span>
-            )}
-            {isPast && (
-              <span className="text-[10px] text-slate-400 dark:text-slate-500">(Lewat)</span>
-            )}
-          </div>
+      <td className="whitespace-nowrap px-4 py-3.5 text-slate-700 dark:text-slate-200">
+        {doc.ekspedisi ? (
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+            <Truck className="h-3.5 w-3.5 text-slate-400" />
+            {doc.ekspedisi}
+          </span>
         ) : (
-          <span>-</span>
+          <span className="text-slate-400">-</span>
         )}
       </td>
-      <td className="whitespace-nowrap px-4 py-3">
+      <td className="whitespace-nowrap px-4 py-3.5">
+        <ArrivalDateCell tgl={doc.tanggal_kedatangan} todayYmd={todayYmd} />
+      </td>
+      <td className="whitespace-nowrap px-4 py-3.5">
         <ArucoBadge ids={doc.pallet_ids} bersama={doc.pallet_bersama} />
       </td>
       <td className={muted}>{formatDateTime(doc.created_at)}</td>
