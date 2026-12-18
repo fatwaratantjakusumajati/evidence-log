@@ -73,6 +73,22 @@ function cleanEkspedisi(v) {
   return s ? s.slice(0, 100) : null;
 }
 
+// Pastikan kolom tipe (Lokal / Non Lokal) tersedia di tabel documents.
+const ensureTipeColumn = pool
+  .query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS tipe TEXT`)
+  .catch((err) => logger.warn("Gagal memastikan kolom documents.tipe:", err.message));
+
+// Normalisasi nilai tipe pengiriman: "Lokal" atau "Non Lokal", selain itu -> null.
+function cleanTipe(v) {
+  const s = String(v ?? "").trim().toLowerCase();
+  if (!s) return null;
+  if (s === "lokal") return "Lokal";
+  if (s === "non lokal" || s === "non-lokal" || s === "non_lokal" || s === "nonlokal") {
+    return "Non Lokal";
+  }
+  return null;
+}
+
 // Tanggal kedatangan: harus "YYYY-MM-DD" dan benar-benar ada di kalender, selain itu -> null.
 function cleanTanggal(v) {
   const s = String(v ?? "").trim();
@@ -161,8 +177,10 @@ async function alokasiPallet(client, documentId, n, mulaiDariNo = 1) {
 router.post("/ingest", upload.single("file"), async (req, res) => {
   try {
     if (!checkIngestKey(req, res)) return;
+    await ensureTipeColumn;
 
     const jenis_dokumen = req.body.jenis_dokumen || "dokumen";
+    const tipe = cleanTipe(req.body.tipe) || cleanTipe(req.body.jenis_dokumen);
     const judul = req.body.judul || null;
     const informasi = safeJsonParse(req.body.informasi, []);
     const tabel = safeJsonParse(req.body.tabel, []);
@@ -210,8 +228,9 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
            jenis_dokumen=$1, judul=$2, informasi=$3, tabel=$4, ringkasan=$5,
            catatan=$6, full_text=$7,
            file_name=COALESCE($8, file_name), file_path=COALESCE($9, file_path),
-           jumlah_pallet=$10, gabung_ke=$11, ekspedisi=$12, tanggal_kedatangan=$13
-         WHERE id=$14`,
+           jumlah_pallet=$10, gabung_ke=$11, ekspedisi=$12, tanggal_kedatangan=$13,
+           tipe=COALESCE($14, tipe)
+         WHERE id=$15`,
         [
           jenis_dokumen,
           judul,
@@ -226,6 +245,7 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
           gabung_ke,
           ekspedisi,
           tanggal_kedatangan,
+          tipe,
           existing.id,
         ],
       );
@@ -255,8 +275,8 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
 
     const result = await pool.query(
       `INSERT INTO documents
-         (jenis_dokumen, judul, informasi, tabel, ringkasan, catatan, full_text, file_name, file_path, uploaded_by, jumlah_pallet, gabung_ke, ekspedisi, tanggal_kedatangan, po_number)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+         (jenis_dokumen, judul, informasi, tabel, ringkasan, catatan, full_text, file_name, file_path, uploaded_by, jumlah_pallet, gabung_ke, ekspedisi, tanggal_kedatangan, po_number, tipe)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
        RETURNING id, created_at`,
       [
         jenis_dokumen,
@@ -274,6 +294,7 @@ router.post("/ingest", upload.single("file"), async (req, res) => {
         ekspedisi,
         tanggal_kedatangan,
         poForInsert,
+        tipe,
       ],
     );
 
@@ -550,6 +571,7 @@ router.post("/upload", upload.single("file"), async (req, res) => {
 });
 
 const SORT_COLUMN_SQL = {
+  tipe: (dir) => `LOWER(NULLIF(TRIM(tipe), '')) ${dir} NULLS LAST, created_at DESC`,
   jenis_dokumen: (dir) => `LOWER(NULLIF(TRIM(jenis_dokumen), '')) ${dir} NULLS LAST, created_at DESC`,
   judul: (dir) => `LOWER(NULLIF(TRIM(judul), '')) ${dir} NULLS LAST, created_at DESC`,
   po_number: (dir) => `LOWER(NULLIF(TRIM(po_number), '')) ${dir} NULLS LAST, created_at DESC`,
@@ -593,6 +615,7 @@ function buildDocumentOrderBy({ sortBy, sortDir, hasSearch }) {
 // ------------------ DAFTAR + PENCARIAN + PAGINASI ------------------
 router.get("/", async (req, res) => {
   try {
+    await ensureTipeColumn;
     const {
       page = 1,
       limit: rawLimit = 20,
@@ -610,8 +633,18 @@ router.get("/", async (req, res) => {
     const params = [];
 
     if (jenis && jenis !== "all") {
-      params.push(jenis);
-      conditions.push(`jenis_dokumen = $${params.length}`);
+      if (jenis === "unset") {
+        conditions.push(`(tipe IS NULL OR TRIM(tipe) = '')`);
+      } else {
+        const normalizedTipe = cleanTipe(jenis);
+        if (normalizedTipe) {
+          params.push(normalizedTipe);
+          conditions.push(`tipe = $${params.length}`);
+        } else {
+          params.push(jenis);
+          conditions.push(`(tipe = $${params.length} OR jenis_dokumen = $${params.length})`);
+        }
+      }
     }
     if (start_date) {
       params.push(start_date);
@@ -639,7 +672,7 @@ router.get("/", async (req, res) => {
     const whereClause = conditions.length ? "WHERE " + conditions.join(" AND ") : "";
 
     const dataQuery = `
-      SELECT id, jenis_dokumen, judul, ringkasan, file_name, po_number,
+      SELECT id, jenis_dokumen, tipe, judul, ringkasan, file_name, po_number,
              jumlah_pallet, duplicate_of, created_at, ekspedisi,
              to_char(tanggal_kedatangan, 'YYYY-MM-DD') AS tanggal_kedatangan,
              COALESCE((SELECT array_agg(p.aruco_id ORDER BY (p.document_id = documents.id) DESC, p.pallet_no)
@@ -739,6 +772,7 @@ router.post("/pallets/:palletId/sticker-removed", async (req, res) => {
 // ------------------ EDIT PO: nomor PO dan/atau jumlah pallet ------------------
 router.patch("/:id", express.json(), async (req, res) => {
   try {
+    await ensureTipeColumn;
     const id = Number(req.params.id);
     const ubahPo = req.body.po_number !== undefined;
     const ubahJumlah = req.body.jumlah_pallet !== undefined;
@@ -749,14 +783,20 @@ router.patch("/:id", express.json(), async (req, res) => {
       return res.status(400).json({ error: `Jumlah pallet harus 1-${maxPalletPerPo()}` });
     }
 
-    // ekspedisi & tanggal kedatangan: kirim string kosong untuk mengosongkan
+    // ekspedisi, tanggal kedatangan, & tipe: kirim string kosong untuk mengosongkan
     const ubahEkspedisi = req.body.ekspedisi !== undefined;
     const ubahTanggal = req.body.tanggal_kedatangan !== undefined;
+    const ubahTipe = req.body.tipe !== undefined;
     const ekspedisiBaru = ubahEkspedisi ? cleanEkspedisi(req.body.ekspedisi) : null;
     const tanggalRaw = ubahTanggal ? String(req.body.tanggal_kedatangan ?? "").trim() : "";
     const tanggalBaru = tanggalRaw === "" ? null : cleanTanggal(tanggalRaw);
     if (ubahTanggal && tanggalRaw !== "" && !tanggalBaru) {
       return res.status(400).json({ error: "Format tanggal kedatangan tidak valid." });
+    }
+    const tipeRaw = ubahTipe ? String(req.body.tipe ?? "").trim() : "";
+    const tipeBaru = tipeRaw === "" ? null : cleanTipe(tipeRaw);
+    if (ubahTipe && tipeRaw !== "" && !tipeBaru) {
+      return res.status(400).json({ error: "Jenis harus Lokal atau Non Lokal." });
     }
 
     const hasil = await withTx(async (client) => {
@@ -777,6 +817,9 @@ router.patch("/:id", express.json(), async (req, res) => {
           tanggalBaru,
           id,
         ]);
+      }
+      if (ubahTipe) {
+        await client.query(`UPDATE documents SET tipe = $1 WHERE id = $2`, [tipeBaru, id]);
       }
 
       if (poBaru && poBaru !== doc.rows[0].po_number) {
@@ -844,8 +887,9 @@ router.patch("/:id", express.json(), async (req, res) => {
 // ------------------ DETAIL SATU DOKUMEN ------------------
 router.get("/:id", async (req, res) => {
   try {
+    await ensureTipeColumn;
     const result = await pool.query(
-      `SELECT id, jenis_dokumen, judul, informasi, tabel, ringkasan, catatan, file_name,
+      `SELECT id, jenis_dokumen, tipe, judul, informasi, tabel, ringkasan, catatan, file_name,
               po_number, jumlah_pallet, duplicate_of, created_at, ekspedisi,
               to_char(tanggal_kedatangan, 'YYYY-MM-DD') AS tanggal_kedatangan
        FROM documents WHERE id = $1`,

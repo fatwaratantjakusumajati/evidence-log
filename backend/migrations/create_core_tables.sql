@@ -7,6 +7,7 @@
 CREATE TABLE IF NOT EXISTS documents (
     id SERIAL PRIMARY KEY,
     jenis_dokumen TEXT NOT NULL DEFAULT 'dokumen',
+    tipe TEXT,
     judul TEXT,
     informasi JSONB DEFAULT '[]'::jsonb,
     tabel JSONB DEFAULT '[]'::jsonb,

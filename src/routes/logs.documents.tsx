@@ -58,6 +58,7 @@ type Tabel = { nama: string | null; kolom: string[]; baris: unknown[][] };
 type DocumentRow = {
   id: number;
   jenis_dokumen: string;
+  tipe?: string | null;
   judul: string | null;
   ringkasan: KV[];
   file_name: string | null;
@@ -334,8 +335,30 @@ function Collapsible({
 
 function TypeBadge({ children }: { children: ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 dark:bg-indigo-500/10 text-[#4338ca] dark:text-[#818cf8] px-2.5 py-1 text-xs font-medium">
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 dark:bg-[#22221a] text-slate-600 dark:text-slate-300 px-2.5 py-1 text-xs font-medium">
       <Tag className="h-3 w-3" /> {children}
+    </span>
+  );
+}
+
+function TipeBadge({ tipe }: { tipe?: string | null }) {
+  if (tipe === "Lokal") {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-[#4338ca] dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-[#818cf8]">
+        Lokal
+      </span>
+    );
+  }
+  if (tipe === "Non Lokal") {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/35 dark:text-amber-300">
+        Non Lokal
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center rounded-full border border-dashed border-slate-200 px-2.5 py-1 text-[11px] font-mono text-slate-400 dark:border-[#2e2e25] dark:text-slate-500">
+      Belum diset
     </span>
   );
 }
@@ -772,6 +795,7 @@ function EditPoModal({
     (p) => p.status === "ACTIVE" && p.milik_sendiri !== false,
   );
   const [po, setPo] = useState(detail.po_number ?? "");
+  const [tipe, setTipe] = useState<string>(detail.tipe ?? "");
   const [jumlah, setJumlah] = useState(String(aktif.length));
   const [ekspedisi, setEkspedisi] = useState(detail.ekspedisi ?? "");
   const [tanggal, setTanggal] = useState(detail.tanggal_kedatangan ?? "");
@@ -800,6 +824,7 @@ function EditPoModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           po_number: po.trim(),
+          tipe,
           ekspedisi: ekspedisi.trim(),
           tanggal_kedatangan: tanggal,
           ...(selisih !== 0 && { jumlah_pallet: n }),
@@ -831,6 +856,28 @@ function EditPoModal({
       <Field label="Nomor PO" required>
         <input value={po} onChange={(e) => setPo(e.target.value)} className={`${inputCls} font-mono`} />
       </Field>
+
+      <div className="space-y-1">
+        <span className="text-sm font-medium text-slate-700 dark:text-slate-200">Jenis</span>
+        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Jenis">
+          {(["Lokal", "Non Lokal"] as const).map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              role="radio"
+              aria-checked={tipe === opt}
+              onClick={() => setTipe(tipe === opt ? "" : opt)}
+              className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                tipe === opt
+                  ? "border-[#4338ca] bg-indigo-50 text-[#4338ca] dark:bg-indigo-500/10 dark:text-indigo-300"
+                  : "border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-[#2e2e25] dark:text-slate-200 dark:hover:bg-[#22221a]/50"
+              }`}
+            >
+              {opt}
+            </button>
+          ))}
+        </div>
+      </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Ekspedisi">
@@ -1194,8 +1241,9 @@ function DetailBody({
   return (
     <>
       <div className="pr-8">
-        <div className="mb-2">
-          <TypeBadge>{detail.jenis_dokumen}</TypeBadge>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <TipeBadge tipe={detail.tipe} />
+          {detail.jenis_dokumen && <TypeBadge>{detail.jenis_dokumen}</TypeBadge>}
         </div>
         <h2 className="font-space text-xl font-bold text-slate-900 dark:text-slate-100">
           {detail.judul || detail.jenis_dokumen}
@@ -1321,7 +1369,7 @@ export const Route = createFileRoute("/logs/documents")({
 });
 
 type SortKey =
-  | "jenis_dokumen"
+  | "tipe"
   | "judul"
   | "po_number"
   | "ekspedisi"
@@ -1332,7 +1380,7 @@ type SortField = "upcoming" | SortKey;
 type SortDir = "asc" | "desc";
 
 const COLUMNS: { label: string; sortKey: SortKey }[] = [
-  { label: "Jenis", sortKey: "jenis_dokumen" },
+  { label: "Jenis", sortKey: "tipe" },
   { label: "Judul & Ringkasan", sortKey: "judul" },
   { label: "No. PO", sortKey: "po_number" },
   { label: "Ekspedisi", sortKey: "ekspedisi" },
@@ -1430,13 +1478,8 @@ function DocumentsPage() {
       else if (d.tanggal_kedatangan > todayYmd) upcomingCount += 1;
       else pastCount += 1;
     }
-    return { todayCount, upcomingCount, pastCount, noPoCount };
+  return { todayCount, upcomingCount, pastCount, noPoCount };
   }, [documents, todayYmd]);
-
-  const jenisOptions = useMemo(
-    () => Array.from(new Set(documents.map((d) => d.jenis_dokumen).filter(Boolean))),
-    [documents],
-  );
 
   const refreshAll = () => {
     for (const key of [
@@ -1655,15 +1698,13 @@ function DocumentsPage() {
               <select
                 value={jenis}
                 onChange={(e) => resetPageAnd(setJenis)(e.target.value)}
-                aria-label="Filter jenis dokumen"
+                aria-label="Filter jenis Lokal atau Non Lokal"
                 className={`${inputCls} w-auto`}
               >
                 <option value="all">Semua Jenis</option>
-                {jenisOptions.map((j) => (
-                  <option key={j} value={j}>
-                    {j}
-                  </option>
-                ))}
+                <option value="Lokal">Lokal</option>
+                <option value="Non Lokal">Non Lokal</option>
+                <option value="unset">Belum Diset</option>
               </select>
               <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-200 dark:border-[#2e2e25] bg-slate-50/70 dark:bg-[#13130e] px-2.5 py-1.5 text-xs text-slate-500 dark:text-slate-400">
                 <Clock className="h-3.5 w-3.5 shrink-0" />
@@ -1740,7 +1781,7 @@ function DocumentsPage() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <TypeBadge>{doc.jenis_dokumen}</TypeBadge>
+                        <TipeBadge tipe={doc.tipe} />
                         <PoBadge po={doc.po_number} />
                       </div>
                       <div
@@ -1920,10 +1961,12 @@ function DocumentTableRow({
       className="cursor-pointer border-b border-slate-100 transition-colors last:border-0 hover:bg-slate-50 dark:border-[#22221a] dark:hover:bg-[#22221a]/50"
     >
       <td className="px-4 py-3.5">
-        <TypeBadge>{doc.jenis_dokumen}</TypeBadge>
+        <TipeBadge tipe={doc.tipe} />
       </td>
       <td className="max-w-xs px-4 py-3.5">
-        <p className="truncate font-medium text-slate-800 dark:text-slate-100">{doc.judul || "-"}</p>
+        <p className="truncate font-medium text-slate-800 dark:text-slate-100">
+          {doc.judul || doc.jenis_dokumen || "-"}
+        </p>
         {doc.ringkasan?.length > 0 && (
           <p className="mt-0.5 truncate font-mono text-xs text-slate-500 dark:text-slate-400">
             {doc.ringkasan
