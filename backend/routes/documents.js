@@ -582,6 +582,11 @@ const SORT_COLUMN_SQL = {
   created_at: (dir) => `created_at ${dir}, id ${dir}`,
 };
 
+// Escape karakter wildcard LIKE (% _ \) agar pencarian teks literal aman.
+function escapeLike(s) {
+  return String(s).replace(/[\\%_]/g, "\\$&");
+}
+
 // Susun klausa ORDER BY untuk GET /api/documents.
 // Default ("upcoming"): kedatangan hari ini & mendatang paling dekat di atas,
 // lalu yang sudah lewat tanggal kedatangan di bawah (paling baru lewat dulu),
@@ -658,10 +663,39 @@ router.get("/", async (req, res) => {
     let searchSelect = "";
     const hasSearch = Boolean(search && search.trim());
     if (hasSearch) {
-      params.push(search.trim());
+      const q = search.trim();
+      params.push(q);
       const qIdx = params.length;
-      conditions.push(`search_vector @@ plainto_tsquery('simple', $${qIdx})`);
-      searchSelect = `, ts_rank(search_vector, plainto_tsquery('simple', $${qIdx})) AS rank`;
+      params.push(`%${escapeLike(q)}%`);
+      const likeIdx = params.length;
+      conditions.push(`(
+        search_vector @@ plainto_tsquery('simple', $${qIdx})
+        OR COALESCE(po_number, '') ILIKE $${likeIdx} ESCAPE '\\'
+        OR COALESCE(judul, '') ILIKE $${likeIdx} ESCAPE '\\'
+        OR COALESCE(ekspedisi, '') ILIKE $${likeIdx} ESCAPE '\\'
+        OR COALESCE(full_text, '') ILIKE $${likeIdx} ESCAPE '\\'
+        OR COALESCE(file_name, '') ILIKE $${likeIdx} ESCAPE '\\'
+        OR COALESCE(catatan, '') ILIKE $${likeIdx} ESCAPE '\\'
+        OR COALESCE(jenis_dokumen, '') ILIKE $${likeIdx} ESCAPE '\\'
+        OR COALESCE(tipe, '') ILIKE $${likeIdx} ESCAPE '\\'
+        OR EXISTS (
+          SELECT 1
+          FROM pallet_documents pd
+          JOIN document_pallets p ON p.id = pd.pallet_id
+          WHERE pd.document_id = documents.id
+            AND p.status = 'ACTIVE'
+            AND CAST(p.aruco_id AS TEXT) ILIKE $${likeIdx} ESCAPE '\\'
+        )
+      )`);
+      searchSelect = `, GREATEST(
+        ts_rank(COALESCE(search_vector, ''::tsvector), plainto_tsquery('simple', $${qIdx})),
+        CASE
+          WHEN COALESCE(po_number, '') ILIKE $${likeIdx} ESCAPE '\\' THEN 2.0
+          WHEN COALESCE(judul, '') ILIKE $${likeIdx} ESCAPE '\\'
+            OR COALESCE(ekspedisi, '') ILIKE $${likeIdx} ESCAPE '\\' THEN 1.0
+          ELSE 0.1
+        END
+      ) AS rank`;
     }
     const orderBy = buildDocumentOrderBy({
       sortBy: String(sort_by || "upcoming"),

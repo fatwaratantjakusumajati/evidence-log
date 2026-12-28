@@ -1433,6 +1433,16 @@ function DocumentsPage() {
 
   const todayYmd = todayLocalYmd();
 
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === search) return;
+    const t = setTimeout(() => {
+      setPage(1);
+      setSearch(trimmed);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [searchInput, search]);
+
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["documents", page, search, jenis, startDate, endDate, sortBy, sortDir],
     meta: { showErrorToast: true, errorLabel: "Arsip Dokumen" },
@@ -1690,7 +1700,7 @@ function DocumentsPage() {
               <input
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Cari No. PO, judul, ekspedisi, atau isi dokumen..."
+                placeholder="Cari No. PO (mis. 1234), judul, ekspedisi, ArUco, atau isi dokumen..."
                 className={`${inputCls} pl-9`}
               />
             </div>
