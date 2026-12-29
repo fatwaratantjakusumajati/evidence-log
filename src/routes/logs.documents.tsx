@@ -985,7 +985,7 @@ function UploadModal({
     nPallet >= 0 &&
     nPallet <= ARUCO_POOL_MAX &&
     !melebihiSisa &&
-    nPallet + gabung.length >= 1;
+    (mode === "manual" || nPallet + gabung.length >= 1);
 
   useEffect(() => {
     return () => {
@@ -1006,7 +1006,7 @@ function UploadModal({
   const canSubmit =
     mode === "upload"
       ? Boolean(file && validPallet && tanggal && tipe)
-      : Boolean(poNumber.trim() && validPallet && tanggal && tipe);
+      : Boolean(poNumber.trim() && validPallet);
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -1033,7 +1033,7 @@ function UploadModal({
         });
         if (!res.ok) throw new Error(await readError(res));
         const created = (await res.json()) as { id: number };
-        toast.success("Dokumen manual tersimpan dan marker ArUco siap dicetak.");
+        toast.success("Dokumen manual tersimpan.");
         onManualCreated(created.id);
         onClose();
         return;
@@ -1201,7 +1201,7 @@ function UploadModal({
         </legend>
         <div className="space-y-1">
           <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
-            Jenis<span className="text-red-500"> *</span>
+            Jenis{mode === "upload" && <span className="text-red-500"> *</span>}
           </span>
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Jenis">
             {(["Lokal", "Non Lokal"] as const).map((opt) => (
@@ -1237,7 +1237,7 @@ function UploadModal({
               className={inputCls}
             />
           </Field>
-          <Field label="Tanggal kedatangan" hint="Perkiraan barang tiba." required>
+          <Field label="Tanggal kedatangan" hint="Perkiraan barang tiba." required={mode === "upload"}>
             <input
               type="date"
               value={tanggal}
@@ -1254,7 +1254,7 @@ function UploadModal({
         </legend>
         <Field
           label="Jumlah pallet baru"
-          required={gabung.length === 0}
+          required={mode === "upload" && gabung.length === 0}
           hint={
             poolInfo && (
               <span className={melebihiSisa ? "text-red-600 dark:text-red-400" : undefined}>
@@ -1314,7 +1314,7 @@ function UploadModal({
           {uploading
             ? "Menyimpan..."
             : mode === "manual"
-              ? "Simpan & Buat Marker"
+              ? "Simpan"
               : "Kirim & Proses"}
         </Button>
       </div>

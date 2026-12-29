@@ -470,7 +470,7 @@ const ALLOWED_TIPE = ["Lokal", "Non Lokal"];
 
 // Validasi & parsing input pallet (jumlah baru + daftar ID pallet yang digabung)
 // untuk endpoint /upload maupun /manual.
-async function validateUploadPalletAndDelivery(body) {
+async function validateUploadPalletAndDelivery(body, { manual = false } = {}) {
   const jumlahBaru =
     body.jumlah_pallet === undefined || String(body.jumlah_pallet).trim() === ""
       ? 0
@@ -490,7 +490,7 @@ async function validateUploadPalletAndDelivery(body) {
     !Number.isInteger(jumlahBaru) ||
     jumlahBaru < 0 ||
     jumlahBaru > maxPalletPerPo() ||
-    jumlahBaru + gabung.length < 1
+    (!manual && jumlahBaru + gabung.length < 1)
   ) {
     return {
       errorStatus: 400,
@@ -516,7 +516,7 @@ async function validateUploadPalletAndDelivery(body) {
 
   const ekspedisi = cleanEkspedisi(body.ekspedisi);
   const tanggal = cleanTanggal(String(body.tanggal_kedatangan ?? "").trim());
-  if (!tanggal) {
+  if (!tanggal && !manual) {
     return {
       errorStatus: 400,
       error: "Tanggal kedatangan wajib diisi (format YYYY-MM-DD).",
@@ -524,7 +524,7 @@ async function validateUploadPalletAndDelivery(body) {
   }
 
   const tipe = cleanTipe(body.tipe);
-  if (!tipe || !ALLOWED_TIPE.includes(tipe)) {
+  if (!manual && (!tipe || !ALLOWED_TIPE.includes(tipe))) {
     return { errorStatus: 400, error: "Jenis wajib dipilih: Lokal atau Non Lokal." };
   }
 
@@ -601,7 +601,7 @@ router.post("/manual", express.json(), async (req, res) => {
     const judul = judulInput || poNumber;
     const catatan = String(req.body.catatan ?? "").trim() || null;
 
-    const parsed = await validateUploadPalletAndDelivery(req.body);
+    const parsed = await validateUploadPalletAndDelivery(req.body, { manual: true });
     if (parsed.error) {
       return res.status(parsed.errorStatus).json({ error: parsed.error });
     }
