@@ -468,6 +468,69 @@ const ALLOWED_UPLOAD_TYPES = ["image/jpeg", "image/png", "application/pdf"];
 // Tipe dokumen = tab Google Sheet tujuan di workflow n8n (nama harus sama persis dengan nama tab)
 const ALLOWED_TIPE = ["Lokal", "Non Lokal"];
 
+// Validasi & parsing input pallet (jumlah baru + daftar ID pallet yang digabung)
+// untuk endpoint /upload maupun /manual.
+async function validateUploadPalletAndDelivery(body) {
+  const jumlahBaru =
+    body.jumlah_pallet === undefined || String(body.jumlah_pallet).trim() === ""
+      ? 0
+      : Number(body.jumlah_pallet);
+  const rawGabung = Array.isArray(body.gabung_ke)
+    ? body.gabung_ke
+    : String(body.gabung_ke ?? "").split(",");
+  const gabung = [
+    ...new Set(
+      rawGabung
+        .map((x) => Number(String(x).trim()))
+        .filter((n) => Number.isInteger(n) && n > 0),
+    ),
+  ];
+
+  if (
+    !Number.isInteger(jumlahBaru) ||
+    jumlahBaru < 0 ||
+    jumlahBaru > maxPalletPerPo() ||
+    jumlahBaru + gabung.length < 1
+  ) {
+    return {
+      errorStatus: 400,
+      error: `Isi jumlah pallet baru (1-${maxPalletPerPo()}) atau pilih pallet yang digabung.`,
+    };
+  }
+  if (gabung.length) {
+    const ok = await pool.query(
+      `SELECT COUNT(*)::int AS n FROM document_pallets WHERE id = ANY($1::int[]) AND status = 'ACTIVE'`,
+      [gabung],
+    );
+    if (ok.rows[0].n !== gabung.length) {
+      return {
+        errorStatus: 409,
+        error: "Ada pallet yang dipilih untuk digabung sudah tidak aktif.",
+      };
+    }
+  }
+  const sisa = await sisaSlot();
+  if (jumlahBaru > sisa) {
+    return { errorStatus: 409, error: `Slot marker tidak cukup (sisa ${sisa}).` };
+  }
+
+  const ekspedisi = cleanEkspedisi(body.ekspedisi);
+  const tanggal = cleanTanggal(String(body.tanggal_kedatangan ?? "").trim());
+  if (!tanggal) {
+    return {
+      errorStatus: 400,
+      error: "Tanggal kedatangan wajib diisi (format YYYY-MM-DD).",
+    };
+  }
+
+  const tipe = cleanTipe(body.tipe);
+  if (!tipe || !ALLOWED_TIPE.includes(tipe)) {
+    return { errorStatus: 400, error: "Jenis wajib dipilih: Lokal atau Non Lokal." };
+  }
+
+  return { jumlahBaru, gabung, ekspedisi, tanggal, tipe };
+}
+
 router.post("/upload", upload.single("file"), async (req, res) => {
   try {
     const webhookUrl = process.env.N8N_WEBHOOK_URL;
@@ -481,56 +544,11 @@ router.post("/upload", upload.single("file"), async (req, res) => {
       return res.status(400).json({ error: "Format file harus JPG, PNG, atau PDF." });
     }
 
-    // jumlah pallet BARU (boleh 0 bila hanya menggabung) + id pallet aktif yang digabung
-    const jumlahBaru =
-      req.body.jumlah_pallet === undefined || String(req.body.jumlah_pallet).trim() === ""
-        ? 0
-        : Number(req.body.jumlah_pallet);
-    const gabung = [
-      ...new Set(
-        String(req.body.gabung_ke ?? "")
-          .split(",")
-          .map((x) => Number(x.trim()))
-          .filter((n) => Number.isInteger(n) && n > 0),
-      ),
-    ];
-    if (
-      !Number.isInteger(jumlahBaru) ||
-      jumlahBaru < 0 ||
-      jumlahBaru > maxPalletPerPo() ||
-      jumlahBaru + gabung.length < 1
-    ) {
-      return res.status(400).json({
-        error: `Isi jumlah pallet baru (1-${maxPalletPerPo()}) atau pilih pallet yang digabung.`,
-      });
+    const parsed = await validateUploadPalletAndDelivery(req.body);
+    if (parsed.error) {
+      return res.status(parsed.errorStatus).json({ error: parsed.error });
     }
-    if (gabung.length) {
-      const ok = await pool.query(
-        `SELECT COUNT(*)::int AS n FROM document_pallets WHERE id = ANY($1::int[]) AND status = 'ACTIVE'`,
-        [gabung],
-      );
-      if (ok.rows[0].n !== gabung.length) {
-        return res
-          .status(409)
-          .json({ error: "Ada pallet yang dipilih untuk digabung sudah tidak aktif." });
-      }
-    }
-    const sisa = await sisaSlot();
-    if (jumlahBaru > sisa) {
-      return res.status(409).json({ error: `Slot marker tidak cukup (sisa ${sisa}).` });
-    }
-
-    const ekspedisi = cleanEkspedisi(req.body.ekspedisi);
-    const tanggalRaw = String(req.body.tanggal_kedatangan ?? "").trim();
-    const tanggal = cleanTanggal(tanggalRaw);
-    if (!tanggal) {
-      return res.status(400).json({ error: "Tanggal kedatangan wajib diisi (format YYYY-MM-DD)." });
-    }
-
-    const tipe = String(req.body.tipe ?? "").trim();
-    if (!ALLOWED_TIPE.includes(tipe)) {
-      return res.status(400).json({ error: "Tipe wajib dipilih: Lokal atau Non Lokal." });
-    }
+    const { jumlahBaru, gabung, ekspedisi, tanggal, tipe } = parsed;
 
     const form = new FormData();
     form.append(
@@ -567,6 +585,135 @@ router.post("/upload", upload.single("file"), async (req, res) => {
     res.status(202).json({ success: true, message: "File diterima, sedang diproses." });
   } catch (err) {
     sendServerError(res, err, "POST /api/documents/upload");
+  }
+});
+
+// ------------------ INPUT MANUAL TANPA FILE DOKUMEN ------------------
+router.post("/manual", express.json(), async (req, res) => {
+  try {
+    await ensureTipeColumn;
+
+    const poNumber = String(req.body.po_number ?? "").trim();
+    if (!poNumber) {
+      return res.status(400).json({ error: "Nomor PO wajib diisi." });
+    }
+    const judulInput = String(req.body.judul ?? "").trim();
+    const judul = judulInput || poNumber;
+    const catatan = String(req.body.catatan ?? "").trim() || null;
+
+    const parsed = await validateUploadPalletAndDelivery(req.body);
+    if (parsed.error) {
+      return res.status(parsed.errorStatus).json({ error: parsed.error });
+    }
+    const { jumlahBaru, gabung, ekspedisi, tanggal, tipe } = parsed;
+
+    const informasi = [{ label: "Sumber", nilai: "Input Manual" }];
+    if (ekspedisi) informasi.push({ label: "Ekspedisi", nilai: ekspedisi });
+    const [supplier, item, qty, uom] = ["supplier", "item", "qty", "uom"].map((k) =>
+      String(req.body[k] ?? "").trim(),
+    );
+    for (const [label, nilai] of [["Supplier", supplier], ["Item", item], ["Qty", qty], ["UoM", uom]]) {
+      if (nilai) informasi.push({ label, nilai });
+    }
+    const fullText = [poNumber, judul, tipe, ekspedisi, supplier, item, catatan].filter(Boolean).join(" ");
+    const uploadedBy = req.user?.username || "manual";
+
+    const hasil = await withTx(async (client) => {
+      const dup = await client.query(
+        `SELECT id FROM documents WHERE po_number = $1 AND duplicate_of IS NULL LIMIT 1`,
+        [poNumber],
+      );
+      if (dup.rows.length) {
+        const e = new Error(`Nomor PO ${poNumber} sudah terdaftar.`);
+        e.status = 409;
+        throw e;
+      }
+
+      const ins = await client.query(
+        `INSERT INTO documents
+           (jenis_dokumen, tipe, judul, informasi, tabel, ringkasan, catatan, full_text, search_vector,
+            uploaded_by, jumlah_pallet, gabung_ke, ekspedisi, tanggal_kedatangan, po_number)
+         VALUES ($1,$2,$3,$4,'[]'::jsonb,'[]'::jsonb,$5,$6,to_tsvector('simple', COALESCE($6, '')),
+            $7,$8,$9,$10,$11::date,$12)
+         RETURNING id, created_at`,
+        [
+          "Input Manual",
+          tipe,
+          judul,
+          JSON.stringify(informasi),
+          catatan,
+          fullText,
+          uploadedBy,
+          jumlahBaru > 0 ? jumlahBaru : null,
+          gabung.length ? gabung : null,
+          ekspedisi,
+          tanggal,
+          poNumber,
+        ],
+      );
+      const docId = ins.rows[0].id;
+
+      const pallets = jumlahBaru > 0 ? await alokasiPallet(client, docId, jumlahBaru, 1) : [];
+      let shared = [];
+      if (gabung.length) {
+        const ok = await client.query(
+          `SELECT id, aruco_id FROM document_pallets WHERE id = ANY($1::int[]) AND status = 'ACTIVE' ORDER BY aruco_id`,
+          [gabung],
+        );
+        if (ok.rows.length !== gabung.length) {
+          const e = new Error("Ada pallet yang dipilih untuk digabung sudah tidak aktif.");
+          e.status = 409;
+          throw e;
+        }
+        await client.query(
+          `INSERT INTO pallet_documents (pallet_id, document_id)
+           SELECT id, $2 FROM document_pallets WHERE id = ANY($1::int[])
+           ON CONFLICT DO NOTHING`,
+          [gabung, docId],
+        );
+        shared = ok.rows.map((r) => ({ pallet_id: r.id, aruco_id: r.aruco_id }));
+      }
+
+      return { id: docId, created_at: ins.rows[0].created_at, pallets, shared };
+    });
+
+    logger.info(
+      `📝 Input manual dokumen #${hasil.id} (PO ${poNumber}, ${tipe}) -> ${hasil.pallets.length} pallet`,
+    );
+    // Teruskan ke n8n supaya masuk Google Sheet. Data sudah tersimpan, jadi kegagalan di sini hanya dicatat.
+    const webhookUrl = process.env.N8N_WEBHOOK_URL;
+    if (webhookUrl) {
+      const headers = { "Content-Type": "application/json" };
+      if (process.env.N8N_UPLOAD_KEY) headers["x-upload-key"] = process.env.N8N_UPLOAD_KEY;
+      try {
+        const r = await fetch(webhookUrl, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            po_number: poNumber, tipe, ekspedisi, tanggal_kedatangan: tanggal,
+            jumlah_pallet: jumlahBaru, gabung_ke: gabung, supplier, item, qty, uom,
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!r.ok) logger.error(`n8n webhook (input manual) membalas ${r.status} (PO ${poNumber})`);
+      } catch (e) {
+        logger.error(`Gagal kirim input manual ke n8n (PO ${poNumber}): ${e.message}`);
+      }
+    } else {
+      logger.warn("N8N_WEBHOOK_URL belum di-set, input manual tidak masuk Sheet");
+    }
+
+    res.status(201).json({
+      success: true,
+      id: hasil.id,
+      po_number: poNumber,
+      created_at: hasil.created_at,
+      pallets: hasil.pallets,
+      shared: hasil.shared,
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    sendServerError(res, err, "POST /api/documents/manual");
   }
 });
 

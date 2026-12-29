@@ -25,6 +25,7 @@ import {
   ImagePlus,
   Inbox,
   Loader2,
+  Plus,
   Printer,
   QrCode,
   RefreshCw,
@@ -936,13 +937,31 @@ function EditPoModal({
 // Modal Upload Dokumen
 // ============================================================================
 
-function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function UploadModal({
+  initialMode = "upload",
+  onClose,
+  onDone,
+  onManualCreated,
+}: {
+  initialMode?: "upload" | "manual";
+  onClose: () => void;
+  onDone: () => void;
+  onManualCreated: (id: number) => void;
+}) {
+  const [mode, setMode] = useState<"upload" | "manual">(initialMode);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const [poNumber, setPoNumber] = useState("");
+  const [judul, setJudul] = useState("");
+  const [catatan, setCatatan] = useState("");
+  const [supplier, setSupplier] = useState("");
+  const [item, setItem] = useState("");
+  const [qty, setQty] = useState("");
+  const [uom, setUom] = useState("");
   const [tipe, setTipe] = useState<"" | "Lokal" | "Non Lokal">("");
   const [ekspedisi, setEkspedisi] = useState("");
   const [tanggal, setTanggal] = useState(todayLocalYmd);
@@ -984,10 +1003,43 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
     setPreview(f.type.startsWith("image/") ? URL.createObjectURL(f) : null);
   };
 
+  const canSubmit =
+    mode === "upload"
+      ? Boolean(file && validPallet && tanggal && tipe)
+      : Boolean(poNumber.trim() && validPallet && tanggal && tipe);
+
   const submit = async () => {
-    if (!file || !validPallet || !tanggal || !tipe) return;
+    if (!canSubmit) return;
     setUploading(true);
     try {
+      if (mode === "manual") {
+        const res = await authFetch(`${API_BASE_URL}/api/documents/manual`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            po_number: poNumber.trim(),
+            judul: judul.trim() || undefined,
+            catatan: catatan.trim() || undefined,
+            tipe,
+            ekspedisi: ekspedisi.trim() || undefined,
+            tanggal_kedatangan: tanggal,
+            jumlah_pallet: nPallet,
+            gabung_ke: gabung,
+            supplier: supplier.trim() || undefined,
+            item: item.trim() || undefined,
+            qty: qty.trim() || undefined,
+            uom: uom.trim() || undefined,
+          }),
+        });
+        if (!res.ok) throw new Error(await readError(res));
+        const created = (await res.json()) as { id: number };
+        toast.success("Dokumen manual tersimpan dan marker ArUco siap dicetak.");
+        onManualCreated(created.id);
+        onClose();
+        return;
+      }
+
+      if (!file) return;
       const body = new FormData();
       body.append("file", file);
       body.append("tipe", tipe);
@@ -1002,7 +1054,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
       onDone();
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Gagal mengirim file.");
+      toast.error(e instanceof Error ? e.message : "Gagal menyimpan data.");
     } finally {
       setUploading(false);
     }
@@ -1012,60 +1064,135 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
     <Modal onClose={onClose} locked={uploading}>
       <div>
         <h2 className="font-space text-lg font-bold text-slate-900 dark:text-slate-100">
-          Upload Dokumen
+          {mode === "manual" ? "Input Dokumen Manual" : "Upload Dokumen"}
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400">
-          Invoice, PO, kwitansi, surat jalan, dll. Format JPG/PNG/PDF, maksimal 8 MB.
+          {mode === "manual"
+            ? "Catat PO dan alokasikan marker ArUco langsung tanpa mengunggah file."
+            : "Invoice, PO, kwitansi, surat jalan, dll. Format JPG/PNG/PDF, maksimal 8 MB."}
         </p>
       </div>
 
       <div
-        onClick={() => inputRef.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragOver(true);
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragOver(false);
-          pick(e.dataTransfer.files?.[0]);
-        }}
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center transition-colors ${
-          dragOver
-            ? "border-[#4338ca] bg-indigo-50 dark:bg-indigo-500/10"
-            : "border-slate-300 hover:bg-slate-50 dark:border-[#2e2e25] dark:hover:bg-[#22221a]/50"
-        }`}
+        className={`grid grid-cols-2 gap-1 rounded-lg border p-1 bg-slate-50 dark:bg-[#13130e] ${borderCls}`}
+        role="tablist"
+        aria-label="Metode input dokumen"
       >
-        {preview ? (
-          <img src={preview} alt="Preview" className="max-h-56 rounded-md object-contain" />
-        ) : file ? (
-          <>
-            <FileText className="mb-2 h-10 w-10 text-slate-400" strokeWidth={1.5} />
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-              PDF dipilih. Klik untuk mengganti.
-            </p>
-          </>
-        ) : (
-          <>
-            <ImagePlus className="mb-2 h-10 w-10 text-slate-400" strokeWidth={1.5} />
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-              Klik atau seret file ke sini
-            </p>
-          </>
-        )}
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
-          className="hidden"
-          onChange={(e) => pick(e.target.files?.[0])}
-        />
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "upload"}
+          onClick={() => setMode("upload")}
+          disabled={uploading}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+            mode === "upload"
+              ? "bg-white text-[#4338ca] shadow-sm dark:bg-[#1a1a14] dark:text-[#818cf8]"
+              : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+          }`}
+        >
+          <Upload className="h-3.5 w-3.5" /> Upload File (OCR)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "manual"}
+          onClick={() => setMode("manual")}
+          disabled={uploading}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+            mode === "manual"
+              ? "bg-white text-[#4338ca] shadow-sm dark:bg-[#1a1a14] dark:text-[#818cf8]"
+              : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+          }`}
+        >
+          <Plus className="h-3.5 w-3.5" /> Input Manual
+        </button>
       </div>
-      {file && (
-        <p className="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
-          {file.name} · {(file.size / 1024).toFixed(0)} KB
-        </p>
+
+      {mode === "upload" ? (
+        <>
+          <div
+            onClick={() => inputRef.current?.click()}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              pick(e.dataTransfer.files?.[0]);
+            }}
+            className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center transition-colors ${
+              dragOver
+                ? "border-[#4338ca] bg-indigo-50 dark:bg-indigo-500/10"
+                : "border-slate-300 hover:bg-slate-50 dark:border-[#2e2e25] dark:hover:bg-[#22221a]/50"
+            }`}
+          >
+            {preview ? (
+              <img src={preview} alt="Preview" className="max-h-56 rounded-md object-contain" />
+            ) : file ? (
+              <>
+                <FileText className="mb-2 h-10 w-10 text-slate-400" strokeWidth={1.5} />
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                  PDF dipilih. Klik untuk mengganti.
+                </p>
+              </>
+            ) : (
+              <>
+                <ImagePlus className="mb-2 h-10 w-10 text-slate-400" strokeWidth={1.5} />
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                  Klik atau seret file ke sini
+                </p>
+              </>
+            )}
+            <input
+              ref={inputRef}
+              type="file"
+              accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
+              className="hidden"
+              onChange={(e) => pick(e.target.files?.[0])}
+            />
+          </div>
+          {file && (
+            <p className="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
+              {file.name} · {(file.size / 1024).toFixed(0)} KB
+            </p>
+          )}
+        </>
+      ) : (
+        <div className="space-y-3">
+          <Field label="Nomor PO" required>
+            <input
+              value={poNumber}
+              onChange={(e) => setPoNumber(e.target.value)}
+              placeholder="mis. 202612-PO-1234"
+              className={`${inputCls} font-mono`}
+            />
+          </Field>
+          <Field
+            label="Judul / Keterangan"
+            hint="Opsional. Bila dikosongkan akan memakai Nomor PO."
+          >
+            <input
+              value={judul}
+              onChange={(e) => setJudul(e.target.value)}
+              placeholder="mis. PO Bahan Baku PT Maju"
+              className={inputCls}
+            />
+          </Field>
+          <Field label="Supplier">
+            <input value={supplier} onChange={(e) => setSupplier(e.target.value)} className={inputCls} />
+          </Field>
+          <Field label="Item">
+            <input value={item} onChange={(e) => setItem(e.target.value)} className={inputCls} />
+          </Field>
+          <Field label="Qty">
+            <input value={qty} onChange={(e) => setQty(e.target.value)} className={inputCls} />
+          </Field>
+          <Field label="UoM">
+            <input value={uom} onChange={(e) => setUom(e.target.value)} className={inputCls} />
+          </Field>
+        </div>
       )}
 
       <fieldset className="space-y-3">
@@ -1074,9 +1201,9 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
         </legend>
         <div className="space-y-1">
           <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
-            Tipe<span className="text-red-500"> *</span>
+            Jenis<span className="text-red-500"> *</span>
           </span>
-          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Tipe">
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Jenis">
             {(["Lokal", "Non Lokal"] as const).map((opt) => (
               <button
                 key={opt}
@@ -1094,12 +1221,14 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
               </button>
             ))}
           </div>
-          <span className="block text-xs text-slate-500 dark:text-slate-400">
-            Menentukan tab Google Sheet tujuan.
-          </span>
+          {mode === "upload" && (
+            <span className="block text-xs text-slate-500 dark:text-slate-400">
+              Menentukan tab Google Sheet tujuan.
+            </span>
+          )}
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Ekspedisi" hint="Tidak tertulis di PO, isi manual.">
+          <Field label="Ekspedisi" hint={mode === "upload" ? "Tidak tertulis di PO, isi manual." : undefined}>
             <input
               value={ekspedisi}
               maxLength={100}
@@ -1159,6 +1288,18 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
         </Collapsible>
       </fieldset>
 
+      {mode === "manual" && (
+        <Field label="Catatan" hint="Opsional, misal daftar barang atau supplier.">
+          <textarea
+            rows={2}
+            value={catatan}
+            onChange={(e) => setCatatan(e.target.value)}
+            placeholder="Catatan tambahan..."
+            className={inputCls}
+          />
+        </Field>
+      )}
+
       <div className="flex justify-end gap-2">
         <Button onClick={onClose} disabled={uploading}>
           Batal
@@ -1166,11 +1307,15 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
         <Button
           variant="primary"
           onClick={submit}
-          disabled={!file || !validPallet || !tanggal || !tipe}
+          disabled={!canSubmit}
           loading={uploading}
         >
-          {!uploading && <Upload className="h-4 w-4" />}
-          {uploading ? "Mengirim..." : "Kirim & Proses"}
+          {!uploading && (mode === "manual" ? <Plus className="h-4 w-4" /> : <Upload className="h-4 w-4" />)}
+          {uploading
+            ? "Menyimpan..."
+            : mode === "manual"
+              ? "Simpan & Buat Marker"
+              : "Kirim & Proses"}
         </Button>
       </div>
     </Modal>
@@ -1343,9 +1488,11 @@ function DetailBody({
         {!detail.duplicate_of && (
           <Button onClick={onEdit}>{detail.po_number ? "Edit PO" : "Isi nomor PO"}</Button>
         )}
-        <Button variant="primary" onClick={onDownload}>
-          <Download className="h-4 w-4" /> Unduh Excel
-        </Button>
+        {detail.file_name && (
+          <Button variant="primary" onClick={onDownload}>
+            <Download className="h-4 w-4" /> Unduh Excel
+          </Button>
+        )}
       </div>
     </>
   );
@@ -1429,7 +1576,7 @@ function DocumentsPage() {
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadMode, setUploadMode] = useState<"upload" | "manual" | null>(null);
 
   const todayYmd = todayLocalYmd();
 
@@ -1616,7 +1763,10 @@ function DocumentsPage() {
               <Button variant="icon" onClick={() => refetch()} disabled={isFetching} title="Muat ulang daftar">
                 <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
               </Button>
-              <Button variant="primary" onClick={() => setUploadOpen(true)}>
+              <Button variant="outline" onClick={() => setUploadMode("manual")}>
+                <Plus className="h-4 w-4" /> Input Manual
+              </Button>
+              <Button variant="primary" onClick={() => setUploadMode("upload")}>
                 <Upload className="h-4 w-4" /> Upload Dokumen
               </Button>
             </div>
@@ -1807,13 +1957,15 @@ function DocumentsPage() {
                             <Printer className="h-4 w-4" />
                           </Button>
                         )}
-                        <Button
-                          variant="icon"
-                          title="Unduh file Excel"
-                          onClick={() => handleDownload(doc)}
-                        >
-                          <FileSpreadsheet className="h-4 w-4" />
-                        </Button>
+                        {doc.file_name && (
+                          <Button
+                            variant="icon"
+                            title="Unduh file Excel"
+                            onClick={() => handleDownload(doc)}
+                          >
+                            <FileSpreadsheet className="h-4 w-4" />
+                          </Button>
+                        )}
                       </div>
                     </div>
                     <div>
@@ -1935,7 +2087,17 @@ function DocumentsPage() {
         </div>
       </section>
 
-      {uploadOpen && <UploadModal onClose={() => setUploadOpen(false)} onDone={handleUploaded} />}
+      {uploadMode !== null && (
+        <UploadModal
+          initialMode={uploadMode}
+          onClose={() => setUploadMode(null)}
+          onDone={handleUploaded}
+          onManualCreated={(newId) => {
+            refreshAll();
+            setSelectedId(newId);
+          }}
+        />
+      )}
 
       {selectedId !== null && (
         <DetailModal
@@ -2018,14 +2180,16 @@ function DocumentTableRow({
               <Printer className="h-4 w-4" />
             </Button>
           )}
-          <Button
-            variant="icon"
-            title="Unduh file Excel"
-            onClick={onDownload}
-            className="hover:text-green-600 dark:hover:text-green-400"
-          >
-            <FileSpreadsheet className="h-4 w-4" />
-          </Button>
+          {doc.file_name && (
+            <Button
+              variant="icon"
+              title="Unduh file Excel"
+              onClick={onDownload}
+              className="hover:text-green-600 dark:hover:text-green-400"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+            </Button>
+          )}
           <Button
             variant="icon"
             title="Hapus dokumen"
