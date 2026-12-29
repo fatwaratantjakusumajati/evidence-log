@@ -631,9 +631,9 @@ router.post("/manual", express.json(), async (req, res) => {
 
       const ins = await client.query(
         `INSERT INTO documents
-           (jenis_dokumen, tipe, judul, informasi, tabel, ringkasan, catatan, full_text, search_vector,
+           (jenis_dokumen, tipe, judul, informasi, tabel, ringkasan, catatan, full_text,
             uploaded_by, jumlah_pallet, gabung_ke, ekspedisi, tanggal_kedatangan, po_number)
-         VALUES ($1,$2,$3,$4,'[]'::jsonb,'[]'::jsonb,$5,$6,to_tsvector('simple', COALESCE($6, '')),
+         VALUES ($1,$2,$3,$4,'[]'::jsonb,'[]'::jsonb,$5,$6,
             $7,$8,$9,$10,$11::date,$12)
          RETURNING id, created_at`,
         [
