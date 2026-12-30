@@ -1060,17 +1060,32 @@ function UploadModal({
     }
   };
 
+  const extraFilledCount = [supplier, item, qty, uom, catatan].filter((v) => v.trim() !== "").length;
+
   return (
-    <Modal onClose={onClose} locked={uploading}>
-      <div>
-        <h2 className="font-space text-lg font-bold text-slate-900 dark:text-slate-100">
-          {mode === "manual" ? "Input Dokumen Manual" : "Upload Dokumen"}
-        </h2>
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          {mode === "manual"
-            ? "Catat PO dan alokasikan marker ArUco langsung tanpa mengunggah file."
-            : "Invoice, PO, kwitansi, surat jalan, dll. Format JPG/PNG/PDF, maksimal 8 MB."}
-        </p>
+    <Modal onClose={onClose} locked={uploading} size="max-w-xl">
+      <div className="flex flex-wrap items-center justify-between gap-3 pr-8">
+        <div>
+          <h2 className="font-space text-lg font-bold text-slate-900 dark:text-slate-100">
+            {mode === "manual" ? "Input Dokumen Manual" : "Upload Dokumen"}
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {mode === "manual"
+              ? "Isi data PO langsung tanpa upload file."
+              : "Upload JPG, PNG, atau PDF (maks. 8 MB) untuk diproses OCR."}
+          </p>
+        </div>
+        {poolInfo && (
+          <span
+            className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium ${
+              melebihiSisa
+                ? "border-red-200 bg-red-50 text-red-600 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400"
+                : "border-slate-200 bg-slate-50 text-slate-600 dark:border-[#2e2e25] dark:bg-[#13130e] dark:text-slate-300"
+            }`}
+          >
+            Slot ArUco: {poolInfo.sisa}/{poolInfo.total}
+          </span>
+        )}
       </div>
 
       <div
@@ -1109,7 +1124,7 @@ function UploadModal({
       </div>
 
       {mode === "upload" ? (
-        <>
+        <div>
           <div
             onClick={() => inputRef.current?.click()}
             onDragOver={(e) => {
@@ -1122,28 +1137,28 @@ function UploadModal({
               setDragOver(false);
               pick(e.dataTransfer.files?.[0]);
             }}
-            className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center transition-colors ${
+            className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-4 text-center transition-colors ${
               dragOver
                 ? "border-[#4338ca] bg-indigo-50 dark:bg-indigo-500/10"
                 : "border-slate-300 hover:bg-slate-50 dark:border-[#2e2e25] dark:hover:bg-[#22221a]/50"
             }`}
           >
             {preview ? (
-              <img src={preview} alt="Preview" className="max-h-56 rounded-md object-contain" />
+              <img src={preview} alt="Preview" className="max-h-40 rounded-md object-contain" />
             ) : file ? (
-              <>
-                <FileText className="mb-2 h-10 w-10 text-slate-400" strokeWidth={1.5} />
-                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                  PDF dipilih. Klik untuk mengganti.
-                </p>
-              </>
+              <div className="flex items-center gap-2.5">
+                <FileText className="h-6 w-6 text-[#4338ca] dark:text-[#818cf8]" strokeWidth={1.5} />
+                <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                  {file.name} ({(file.size / 1024).toFixed(0)} KB)
+                </span>
+              </div>
             ) : (
-              <>
-                <ImagePlus className="mb-2 h-10 w-10 text-slate-400" strokeWidth={1.5} />
-                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                  Klik atau seret file ke sini
-                </p>
-              </>
+              <div className="flex items-center gap-2.5 py-1">
+                <ImagePlus className="h-6 w-6 text-slate-400" strokeWidth={1.5} />
+                <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                  Klik atau seret file ke sini (JPG, PNG, PDF)
+                </span>
+              </div>
             )}
             <input
               ref={inputRef}
@@ -1153,14 +1168,14 @@ function UploadModal({
               onChange={(e) => pick(e.target.files?.[0])}
             />
           </div>
-          {file && (
-            <p className="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
-              {file.name} · {(file.size / 1024).toFixed(0)} KB
+          {file && preview && (
+            <p className="mt-1 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {file.name} · {(file.size / 1024).toFixed(0)} KB (klik kotak untuk mengganti)
             </p>
           )}
-        </>
+        </div>
       ) : (
-        <div className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Nomor PO" required>
             <input
               value={poNumber}
@@ -1169,36 +1184,18 @@ function UploadModal({
               className={`${inputCls} font-mono`}
             />
           </Field>
-          <Field
-            label="Judul / Keterangan"
-            hint="Opsional. Bila dikosongkan akan memakai Nomor PO."
-          >
+          <Field label="Judul / Keterangan">
             <input
               value={judul}
               onChange={(e) => setJudul(e.target.value)}
-              placeholder="mis. PO Bahan Baku PT Maju"
+              placeholder="Opsional (default: No. PO)"
               className={inputCls}
             />
-          </Field>
-          <Field label="Supplier">
-            <input value={supplier} onChange={(e) => setSupplier(e.target.value)} className={inputCls} />
-          </Field>
-          <Field label="Item">
-            <input value={item} onChange={(e) => setItem(e.target.value)} className={inputCls} />
-          </Field>
-          <Field label="Qty">
-            <input value={qty} onChange={(e) => setQty(e.target.value)} className={inputCls} />
-          </Field>
-          <Field label="UoM">
-            <input value={uom} onChange={(e) => setUom(e.target.value)} className={inputCls} />
           </Field>
         </div>
       )}
 
-      <fieldset className="space-y-3">
-        <legend className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          Info pengiriman
-        </legend>
+      <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1">
           <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
             Jenis{mode === "upload" && <span className="text-red-500"> *</span>}
@@ -1210,59 +1207,32 @@ function UploadModal({
                 type="button"
                 role="radio"
                 aria-checked={tipe === opt}
-                onClick={() => setTipe(opt)}
-                className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                onClick={() => setTipe(mode === "manual" && tipe === opt ? "" : opt)}
+                className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
                   tipe === opt
                     ? "border-[#4338ca] bg-indigo-50 text-[#4338ca] dark:bg-indigo-500/10 dark:text-indigo-300"
-                    : "border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-[#2e2e25] dark:text-slate-200 dark:hover:bg-[#22221a]/50"
+                    : "border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-[#2e2e25] dark:text-slate-200 dark:hover:bg-[#22221a]/50"
                 }`}
               >
                 {opt}
               </button>
             ))}
           </div>
-          {mode === "upload" && (
-            <span className="block text-xs text-slate-500 dark:text-slate-400">
-              Menentukan tab Google Sheet tujuan.
-            </span>
-          )}
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Ekspedisi" hint={mode === "upload" ? "Tidak tertulis di PO, isi manual." : undefined}>
-            <input
-              value={ekspedisi}
-              maxLength={100}
-              onChange={(e) => setEkspedisi(e.target.value)}
-              placeholder="mis. SINDO"
-              className={inputCls}
-            />
-          </Field>
-          <Field label="Tanggal kedatangan" hint="Perkiraan barang tiba." required={mode === "upload"}>
-            <input
-              type="date"
-              value={tanggal}
-              onChange={(e) => setTanggal(e.target.value)}
-              className={inputCls}
-            />
-          </Field>
-        </div>
-      </fieldset>
 
-      <fieldset className="space-y-3">
-        <legend className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          Pallet
-        </legend>
+        <Field label="Tanggal kedatangan" required={mode === "upload"}>
+          <input
+            type="date"
+            value={tanggal}
+            onChange={(e) => setTanggal(e.target.value)}
+            className={inputCls}
+          />
+        </Field>
+
         <Field
           label="Jumlah pallet baru"
           required={mode === "upload" && gabung.length === 0}
-          hint={
-            poolInfo && (
-              <span className={melebihiSisa ? "text-red-600 dark:text-red-400" : undefined}>
-                Sisa slot marker: {poolInfo.sisa} dari {poolInfo.total}
-                {melebihiSisa ? " · jumlah melebihi sisa" : ""}
-              </span>
-            )
-          }
+          hint={melebihiSisa ? <span className="text-red-600 dark:text-red-400">Melebihi sisa slot</span> : undefined}
         >
           <input
             type="number"
@@ -1270,13 +1240,78 @@ function UploadModal({
             max={ARUCO_POOL_MAX}
             value={jumlahPallet}
             onChange={(e) => setJumlahPallet(e.target.value)}
-            placeholder={gabung.length ? "0 jika hanya digabung" : "mis. 5"}
+            placeholder={gabung.length ? "0 (digabung)" : mode === "manual" ? "Opsional, mis. 2" : "mis. 5"}
             className={`${inputCls} font-mono`}
           />
         </Field>
 
+        <Field label="Ekspedisi">
+          <input
+            value={ekspedisi}
+            maxLength={100}
+            onChange={(e) => setEkspedisi(e.target.value)}
+            placeholder="Opsional, mis. SINDO"
+            className={inputCls}
+          />
+        </Field>
+      </div>
+
+      <div className="space-y-2">
+        {mode === "manual" && (
+          <Collapsible
+            title="Detail barang & catatan (opsional)"
+            badge={extraFilledCount > 0 ? `${extraFilledCount} terisi` : undefined}
+          >
+            <div className="space-y-3 p-1">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Supplier">
+                  <input
+                    value={supplier}
+                    onChange={(e) => setSupplier(e.target.value)}
+                    placeholder="Nama supplier"
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Item">
+                  <input
+                    value={item}
+                    onChange={(e) => setItem(e.target.value)}
+                    placeholder="Nama barang"
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Qty">
+                  <input
+                    value={qty}
+                    onChange={(e) => setQty(e.target.value)}
+                    placeholder="Jumlah"
+                    className={`${inputCls} font-mono`}
+                  />
+                </Field>
+                <Field label="UoM">
+                  <input
+                    value={uom}
+                    onChange={(e) => setUom(e.target.value)}
+                    placeholder="mis. PCS, BOX, KG"
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+              <Field label="Catatan">
+                <textarea
+                  rows={2}
+                  value={catatan}
+                  onChange={(e) => setCatatan(e.target.value)}
+                  placeholder="Catatan tambahan..."
+                  className={inputCls}
+                />
+              </Field>
+            </div>
+          </Collapsible>
+        )}
+
         <Collapsible
-          title="Gabung ke pallet yang sudah ada"
+          title="Gabung ke pallet yang sudah ada (opsional)"
           badge={gabung.length > 0 ? `${gabung.length} dipilih` : undefined}
         >
           <PalletChecklist
@@ -1286,21 +1321,9 @@ function UploadModal({
             emptyText="Belum ada pallet aktif."
           />
         </Collapsible>
-      </fieldset>
+      </div>
 
-      {mode === "manual" && (
-        <Field label="Catatan" hint="Opsional, misal daftar barang atau supplier.">
-          <textarea
-            rows={2}
-            value={catatan}
-            onChange={(e) => setCatatan(e.target.value)}
-            placeholder="Catatan tambahan..."
-            className={inputCls}
-          />
-        </Field>
-      )}
-
-      <div className="flex justify-end gap-2">
+      <div className="flex justify-end gap-2 border-t border-slate-100 pt-3 dark:border-[#22221a]">
         <Button onClick={onClose} disabled={uploading}>
           Batal
         </Button>
